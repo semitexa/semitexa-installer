@@ -18,6 +18,48 @@ declare(strict_types=1);
  */
 
 return [
+    'AGENTS.md' => [
+        'category' => 'agent_docs',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Agent operating manual. Replaced while it matches a released version; a project that edited it gets the new version as .new to merge.',
+    ],
+    'AGENTS_DOCTRINE.md' => [
+        'category' => 'agent_docs',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Agent operating manual. Replaced while it matches a released version; a project that edited it gets the new version as .new to merge.',
+    ],
+    'AI_CONTEXT.md' => [
+        'category' => 'agent_docs',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Agent operating manual. Replaced while it matches a released version; a project that edited it gets the new version as .new to merge.',
+    ],
+    'AI_ENTRY.md' => [
+        'category' => 'agent_docs',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Agent operating manual. Replaced while it matches a released version; a project that edited it gets the new version as .new to merge.',
+    ],
+    'AI_REFERENCE.md' => [
+        'category' => 'agent_docs',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Agent operating manual. Replaced while it matches a released version; a project that edited it gets the new version as .new to merge.',
+    ],
+    'CLAUDE.md' => [
+        'category' => 'agent_docs',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Agent operating manual. Replaced while it matches a released version; a project that edited it gets the new version as .new to merge.',
+    ],
     '.claude/skills/make-it/SKILL.md' => [
         'category' => 'agent_skill',
         'critical' => false,

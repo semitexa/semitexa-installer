@@ -133,6 +133,13 @@ mkdir -p /app/.claude/skills/make-it
 mkdir -p /app/bin
 cp /installer/scaffold/bin/semitexa /app/bin/semitexa
 
+# The agent docs (step 7 of one source for bin/semitexa): written only when
+# absent, so install --force over a project keeps the ones it edited; the
+# update merges a newer version as .new (Fable's review of the step 7 plan).
+for _doc in AGENTS.md AGENTS_DOCTRINE.md AI_CONTEXT.md AI_ENTRY.md AI_REFERENCE.md CLAUDE.md; do
+    [ -e "/app/$_doc" ] || cp "/installer/scaffold/$_doc" "/app/$_doc"
+done
+
 # Generate a stable, per-installation SEMITEXA_APP_ID (UUIDv4). The host-side
 # `bin/semitexa local-app:reconcile` (auto-invoked from `server:start`) uses
 # this id to allocate a unique Swoole port from the shared workstation router
@@ -203,6 +210,12 @@ chown "${_uid}:${_gid}" \
     /app/.env.default \
     /app/.env \
     /app/.gitignore \
+    /app/AGENTS.md \
+    /app/AGENTS_DOCTRINE.md \
+    /app/AI_CONTEXT.md \
+    /app/AI_ENTRY.md \
+    /app/AI_REFERENCE.md \
+    /app/CLAUDE.md \
     /app/bin/semitexa
 
 success "File ownership set to ${_uid}:${_gid}."

@@ -41,7 +41,8 @@ final class BuildManifestToolTest extends TestCase
 
         [$status, $output] = $this->run_('--check');
         self::assertSame(0, $status, $output);
-        self::assertStringContainsString('is current (19 files)', $output);
+        // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa)
+        self::assertStringContainsString('is current (25 files)', $output);
 
         [$status, $output] = $this->run_();
         self::assertSame(0, $status, $output);
@@ -170,7 +171,7 @@ final class BuildManifestToolTest extends TestCase
         self::assertSame(0, $status, $output);
 
         $written = $this->manifest();
-        self::assertCount(18, $written['files']);
+        self::assertCount(24, $written['files']);
         $retiredMatch = null;
         foreach ($written['retired'] ?? [] as $entry) {
             if (($entry['path'] ?? null) === 'docker-compose.nats.yml') {

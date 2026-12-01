@@ -48,7 +48,8 @@ final class CheckManifestToolTest extends TestCase
         [$status, $output] = $this->check();
 
         self::assertSame(0, $status, $output);
-        self::assertStringContainsString('describes scaffold/ (19 files)', $output);
+        // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa)
+        self::assertStringContainsString('describes scaffold/ (25 files)', $output);
     }
 
     /**
@@ -213,7 +214,9 @@ final class CheckManifestToolTest extends TestCase
                     }
                 }
                 $m['files'] = $kept;
-                $m['retired'] = [['path' => 'docker-compose.nats.yml', 'shipped_sha256' => $hashes]];
+                // Added to what the manifest already retires: since step 7b it carries
+                // semitexa/update's retired list, and dropping it is a finding of its own.
+                $m['retired'] = [...(is_array($m['retired'] ?? null) ? $m['retired'] : []), ['path' => 'docker-compose.nats.yml', 'shipped_sha256' => $hashes]];
                 return $m;
             };
         };
@@ -250,8 +253,11 @@ final class CheckManifestToolTest extends TestCase
         [$status, $output] = $this->check('--previous=' . $earlier);
         self::assertSame(0, $status, 'an unchanged retirement holds: ' . $output);
 
-        // The cases' reader keeps no retired section: the edit drops it.
-        self::edit($this->root, static fn (array $m): array => $m);
+        // The retired section dropped, on purpose (the cases' reader keeps it since step 7b).
+        self::edit($this->root, static function (array $m): array {
+            unset($m['retired']);
+            return $m;
+        });
         [$status, $output] = $this->check('--previous=' . $earlier);
         self::assertSame(1, $status, $output);
         self::assertStringContainsString('docker-compose.legacy.yml: the earlier manifest retires it and this one neither retires nor lists it', $output);
@@ -373,11 +379,13 @@ final class CheckManifestToolTest extends TestCase
             ];
         }
 
+        // The retired list is carried as it is: since step 7b the shipped manifest
+        // has one, and an edit that dropped it would make every case fail on that.
         return [
             'schema_version' => self::text($data['schema_version'] ?? null, 'schema_version'),
             'generated_at' => self::text($data['generated_at'] ?? null, 'generated_at'),
             'files' => $files,
-        ];
+        ] + (is_array($data['retired'] ?? null) ? ['retired' => $data['retired']] : []);
     }
 
     private static function text(mixed $value, string $field): string
