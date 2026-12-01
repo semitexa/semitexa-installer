@@ -66,16 +66,20 @@ final class AgentDocsShipWithTheInstallerTest extends TestCase
                 file_put_contents($tmp . '/scaffold/' . $doc, "shipped {$doc}\n");
             }
             file_put_contents($tmp . '/app/AGENTS.md', "edited by the project\n");
+            // A doc the project links to a file outside it: dangling in the container, still kept.
+            symlink('/nowhere/CLAUDE.md', $tmp . '/app/CLAUDE.md');
 
             $block = str_replace(['/installer/scaffold', '/app'], [$tmp . '/scaffold', $tmp . '/app'], $m[0]);
             exec('sh -c ' . escapeshellarg($block) . ' 2>&1', $output, $exit);
 
             self::assertSame(0, $exit, implode("\n", $output));
             self::assertSame("edited by the project\n", file_get_contents($tmp . '/app/AGENTS.md'));
-            foreach (array_slice(self::DOCS, 1) as $doc) {
+            foreach (array_slice(self::DOCS, 1, 4) as $doc) {
                 self::assertSame("shipped {$doc}\n", file_get_contents($tmp . '/app/' . $doc), $doc);
             }
-            self::assertStringContainsString('/app/CLAUDE.md', $script, 'the docs are given to the host user with the rest');
+            self::assertTrue(is_link($tmp . '/app/CLAUDE.md'), 'a dangling symlink the project keeps is not replaced');
+            self::assertSame('/nowhere/CLAUDE.md', readlink($tmp . '/app/CLAUDE.md'));
+            self::assertMatchesRegularExpression('#^chown -h [^\n]*/app/CLAUDE\.md#m', $script, 'the docs are given to the host user without following a link');
         } finally {
             exec('rm -rf ' . escapeshellarg($tmp));
         }
