@@ -133,6 +133,15 @@ mkdir -p /app/.claude/skills/make-it
 mkdir -p /app/bin
 cp /installer/scaffold/bin/semitexa /app/bin/semitexa
 
+# The agent docs (step 7 of one source for bin/semitexa): written only when
+# absent, so install --force over a project keeps the ones it edited; the
+# update merges a newer version as .new (Fable's review of the step 7 plan).
+for _doc in AGENTS.md AGENTS_DOCTRINE.md AI_CONTEXT.md AI_ENTRY.md AI_REFERENCE.md CLAUDE.md; do
+    # A symlink counts as present even when it points outside the mounted
+    # project and is dangling in here (Fable's review of installer#139).
+    [ -e "/app/$_doc" ] || [ -L "/app/$_doc" ] || cp "/installer/scaffold/$_doc" "/app/$_doc"
+done
+
 # Generate a stable, per-installation SEMITEXA_APP_ID (UUIDv4). The host-side
 # `bin/semitexa local-app:reconcile` (auto-invoked from `server:start`) uses
 # this id to allocate a unique Swoole port from the shared workstation router
@@ -204,6 +213,9 @@ chown "${_uid}:${_gid}" \
     /app/.env \
     /app/.gitignore \
     /app/bin/semitexa
+# The agent docs with -h: one may be a symlink the project keeps, and plain
+# chown follows it, which fails on a dangling link and stops the install.
+chown -h "${_uid}:${_gid}" /app/AGENTS.md /app/AGENTS_DOCTRINE.md /app/AI_CONTEXT.md /app/AI_ENTRY.md /app/AI_REFERENCE.md /app/CLAUDE.md
 
 success "File ownership set to ${_uid}:${_gid}."
 
