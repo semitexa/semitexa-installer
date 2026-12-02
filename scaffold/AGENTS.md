@@ -1,6 +1,6 @@
 # AGENTS.md — Operator Manual
 
-> Scaffold doc (`semitexa/ultimate`). Edit root → `bin/semitexa scaffold:sync-docs`. Consumer projects: kept current by `bin/semitexa update` (a project that edited it gets the new version as `.new`).
+> Scaffold doc (`semitexa/installer`). Edit root → `bin/semitexa scaffold:sync-docs`. Consumer projects: kept current by `bin/semitexa update` (a project that edited it gets the new version as `.new`).
 
 Operating manual for AI agents on Semitexa; read it cold-start. **`AGENTS_DOCTRINE.md`** is on demand, never cold-start reading: open the section a line here names, or for an edge case not covered here.
 

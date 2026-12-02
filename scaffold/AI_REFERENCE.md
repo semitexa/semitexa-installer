@@ -1,6 +1,6 @@
 # AI Reference
 
-> **Source: `semitexa/ultimate` scaffold.** This file is bundled with the Semitexa Ultimate package, and every new project starts with it. In the `semitexa.dev` monorepo edit the root copy and run `bin/semitexa scaffold:sync-docs` to propagate; in a consumer project, `bin/semitexa update` keeps it current (a project that edited it gets the new version as `.new` to merge).
+> **Source: `semitexa/installer` scaffold.** The installer writes this file into every new project. In the `semitexa.dev` monorepo edit the root copy and run `bin/semitexa scaffold:sync-docs` to propagate; in a consumer project, `bin/semitexa update` keeps it current (a project that edited it gets the new version as `.new` to merge).
 
 This root file is a stable wrapper.
 
