@@ -2482,6 +2482,50 @@ router_start_for_mode() {
     esac
 }
 
+# The shared proxy runs the image it was created from. A pin that moved (an
+# update brought a newer router template) reaches it only when the container
+# is created again, and server:restart never did that: only server:start and
+# local-router:start render and `up` the router (Fable, review of
+# installer#141; tk-images-never-take-security-releases). Recreated only when
+# this project pins a newer nginx than the one running, or the running one
+# names no patch (nginx:alpine): never older, since the router is shared and
+# another project may have moved it on already.
+router_refresh_image() {
+    project_has_shared_domains || return 0
+    # Under the registry lock: two restarts that read the same old image could
+    # each recreate it, the older pin last (CodeRabbit, installer#142). The
+    # image is read again once the lock is held.
+    router_lock_acquire || return 3
+    _rri_st=0
+    router_refresh_image_locked || _rri_st=$?
+    router_lock_release
+    return "$_rri_st"
+}
+
+# 0: nothing to do, or moved. 1: not moved (the render or the up failed).
+# 2: moved, but its config could not be written.
+router_refresh_image_locked() {
+    _rri_state="$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' semitexa-router-proxy 2>/dev/null || true)"
+    # A stopped router is left stopped: only a running one is moved (CodeRabbit, installer#142).
+    case "$_rri_state" in "true "?*) ;; *) return 0 ;; esac
+    _rri_running="${_rri_state#true }"
+    router_render || return 1
+    _rri_pinned="$(sed -n 's/^    image: \(nginx:[^ ]*\).*/\1/p' "$ROUTER_COMPOSE" | head -n 1)"
+    [ -n "$_rri_pinned" ] && [ "$_rri_pinned" != "$_rri_running" ] || return 0
+    _rri_pin_v="$(printf '%s' "${_rri_pinned#nginx:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    _rri_run_v="$(printf '%s' "${_rri_running#nginx:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    [ -n "$_rri_pin_v" ] || return 0
+    if [ -n "$_rri_run_v" ]; then
+        [ "$_rri_pin_v" != "$_rri_run_v" ] || return 0
+        [ "$(printf '%s\n%s\n' "$_rri_run_v" "$_rri_pin_v" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$_rri_pin_v" ] || return 0
+    fi
+    info "The shared router runs $_rri_running; this project pins $_rri_pinned. Recreating the router's proxy..."
+    router_compose up -d proxy || return 1
+    # A new container has joined no project network yet.
+    router_reconnect_all; router_generate_nginx_config || return 2
+    router_compose restart proxy >/dev/null 2>&1 || true
+}
+
 cmd_local_router_init() {
     printf "\n%s%s Semitexa — Shared Local Router Init %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
     router_ensure_dirs
@@ -3607,6 +3651,14 @@ cmd_server_restart() {
         $_compose $_overlays down --remove-orphans
         run_compose up -d --no-build
     fi
+    # A router still on an older nginx than this project pins is created again.
+    _refresh=0
+    router_refresh_image || _refresh=$?
+    case "$_refresh" in
+        1) warn "The shared router could not be moved to the nginx this project pins; it keeps running the one it had. Run bin/semitexa local-router:restart." ;;
+        2) warn "The shared router was moved to the nginx this project pins, but its config could not be written: domains may not answer until bin/semitexa local-router:restart." ;;
+        3) warn "The shared router was not checked against this project's nginx pin: the local app registry is locked by ${ROUTER_LOCK_HOLDER:-another run}. Run bin/semitexa local-router:restart when it has ended." ;;
+    esac
     # A new network after down/up, a new container after a recreate: the
     # router joins it again and the domains follow.
     router_attach_project
