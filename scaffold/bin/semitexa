@@ -2482,6 +2482,35 @@ router_start_for_mode() {
     esac
 }
 
+# The shared proxy runs the image it was created from. A pin that moved (an
+# update brought a newer router template) reaches it only when the container
+# is created again, and server:restart never did that: only server:start and
+# local-router:start render and `up` the router (Fable, review of
+# installer#141; tk-images-never-take-security-releases). Recreated only when
+# this project pins a newer nginx than the one running, or the running one
+# names no patch (nginx:alpine): never older, since the router is shared and
+# another project may have moved it on already.
+router_refresh_image() {
+    project_has_shared_domains || return 0
+    _rri_running="$(docker inspect -f '{{.Config.Image}}' semitexa-router-proxy 2>/dev/null || true)"
+    [ -n "$_rri_running" ] || return 0
+    router_render || return 1
+    _rri_pinned="$(sed -n 's/^    image: \(nginx:[^ ]*\).*/\1/p' "$ROUTER_COMPOSE" | head -n 1)"
+    [ -n "$_rri_pinned" ] && [ "$_rri_pinned" != "$_rri_running" ] || return 0
+    _rri_pin_v="$(printf '%s' "${_rri_pinned#nginx:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    _rri_run_v="$(printf '%s' "${_rri_running#nginx:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    [ -n "$_rri_pin_v" ] || return 0
+    if [ -n "$_rri_run_v" ]; then
+        [ "$_rri_pin_v" != "$_rri_run_v" ] || return 0
+        [ "$(printf '%s\n%s\n' "$_rri_run_v" "$_rri_pin_v" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$_rri_pin_v" ] || return 0
+    fi
+    info "The shared router runs $_rri_running; this project pins $_rri_pinned. Recreating the router's proxy..."
+    router_compose up -d proxy || return 1
+    # A new container has joined no project network yet.
+    router_reconnect_all; router_generate_nginx_config || return 1
+    router_compose restart proxy >/dev/null 2>&1 || true
+}
+
 cmd_local_router_init() {
     printf "\n%s%s Semitexa — Shared Local Router Init %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
     router_ensure_dirs
@@ -3607,6 +3636,8 @@ cmd_server_restart() {
         $_compose $_overlays down --remove-orphans
         run_compose up -d --no-build
     fi
+    # A router still on an older nginx than this project pins is created again.
+    router_refresh_image || warn "The shared router could not be moved to the nginx this project pins; it keeps running the one it has. Run bin/semitexa local-router:restart."
     # A new network after down/up, a new container after a recreate: the
     # router joins it again and the domains follow.
     router_attach_project
