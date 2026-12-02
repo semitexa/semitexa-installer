@@ -19,7 +19,10 @@
 #
 # vendor/ and tests are excluded so the table is not filled with files no coverage
 # report is about.
-FROM php:8.4-cli-alpine
+# An exact patch, not php:8.4-cli-alpine: a floating tag is pulled once and an
+# image built from it never takes a PHP security release (tk-images-never-take-
+# security-releases). A release that moves this line is what a project rebuilds on.
+FROM php:8.4.28-cli-alpine
 
 # Install Composer from official image (multi-stage, no extra dependencies)
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer

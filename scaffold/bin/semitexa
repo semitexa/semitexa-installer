@@ -2156,7 +2156,9 @@ services:
       start_period: 5s
 
   proxy:
-    image: nginx:alpine
+    # An exact patch, not nginx:alpine: nothing re-pulls a floating tag, so the
+    # router kept the nginx it first pulled (tk-images-never-take-security-releases).
+    image: nginx:1.31.10-alpine
     container_name: semitexa-router-proxy
     restart: unless-stopped
     # This machine only, as the DNS above: *.test resolves to 127.0.0.1 and

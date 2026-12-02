@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-01T17:54:24+00:00",
+    "generated_at": "2026-12-02T19:51:11+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -273,8 +273,9 @@
         },
         {
             "path": "Dockerfile",
-            "current_sha256": "5154535148549d4ad4e257ec0b576b27c6306c14ea667553f0442ea734510e7e",
+            "current_sha256": "f4615316cfaf7dc32c781f478795152392385e85674d4d0ae39ee03bc2471988",
             "previous_sha256": [
+                "5154535148549d4ad4e257ec0b576b27c6306c14ea667553f0442ea734510e7e",
                 "2ee5379db44835c02cebf2c2f1929dd253fa243837e45d2795af457e7d9de1c1",
                 "0dc4393dac9b4b990193454f1dfb8008a8c1b8fccfdaacb9f1ef3f05c9effbe2",
                 "f0d96bea122927eec1c34a649f2adb6cdd79076d1e8b33978b71eb91a4ddf4e5",
@@ -300,8 +301,9 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "f4ec7529e9f76bfad3dd327f90a0a78eea60c61919bb400b6371898164ca09c7",
+            "current_sha256": "15d74941fd7b9b5d944b0ff6cbe0d4f4c4e9ba628f2f3f0ca23731838daaaafd",
             "previous_sha256": [
+                "f4ec7529e9f76bfad3dd327f90a0a78eea60c61919bb400b6371898164ca09c7",
                 "8aacfca68d49bbc7ccb79b396011ea785f30bba899a9be2b20b189ec826ba4c2",
                 "8478866565a102a3f41046f9dbfb2895ef335c757e57afc9a9f51a54a4a1fa2d",
                 "c2aa20f24d6efd4faafb816703bf6db5a1173810e546cda3a658558c7c389975",
