@@ -1,4 +1,5 @@
-FROM php:8.4-cli-alpine
+# An exact patch, as the scaffold's: a floating tag never takes a security release.
+FROM php:8.4.28-cli-alpine
 
 WORKDIR /installer
 
