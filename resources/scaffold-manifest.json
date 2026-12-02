@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-02T21:25:07+00:00",
+    "generated_at": "2026-12-02T23:13:11+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -107,8 +107,9 @@
         },
         {
             "path": "AGENTS.md",
-            "current_sha256": "bb1bacc993329d969025f5493c0211f50fb854387d83dc7f1e9b20e62e4efb40",
+            "current_sha256": "aaf0a590e09a05c858eae0f16ca36aa04e6abf27545e2cb17d164e14d6c0b1ed",
             "previous_sha256": [
+                "bb1bacc993329d969025f5493c0211f50fb854387d83dc7f1e9b20e62e4efb40",
                 "a1ef784432b59a448fd7cd36f0a68b76af9563d1218e9bc5657b6d68a06212d1",
                 "8be5dd40022fe289bd79860d08d33bf4bd251c8c6bb1477c825d0ea6a740bb74",
                 "674cff2095e9934fc0c350672503f80e31cf8e8f89f6b1227333b79c4c652f02",
@@ -172,8 +173,9 @@
         },
         {
             "path": "AGENTS_DOCTRINE.md",
-            "current_sha256": "bbce45263c2e8b15f704adbb72dca7276fa74a4e447fa7f795a80a2aa01a55d6",
+            "current_sha256": "2e78272c4d0940fa51c84cf07df93431d9bf4d002158314a462ccfbf219211cf",
             "previous_sha256": [
+                "bbce45263c2e8b15f704adbb72dca7276fa74a4e447fa7f795a80a2aa01a55d6",
                 "a3936aba0bf2c0acfc26944b435e22cc79534576fb9c6292c69c7a85141e0b26",
                 "c37282376d36f2aa30ce937c73911ab51b89f0b717cd7d03b865b4cccc036ae1",
                 "0568820eba14c85fb4d48f84d306ce825e2ad549bcb6b6491d1baafe56e3e820",
@@ -195,8 +197,9 @@
         },
         {
             "path": "AI_CONTEXT.md",
-            "current_sha256": "4de22e2ba2ef609867e74ab4787b0cced0693ba1288096292150596d6cc10163",
+            "current_sha256": "19af4dab3339fdd31f9f5b61ceef8ac301f9c61c01af813388482440669e7cd6",
             "previous_sha256": [
+                "4de22e2ba2ef609867e74ab4787b0cced0693ba1288096292150596d6cc10163",
                 "163790bed789dd36184a5be2f1de9c9d6394b44dc669bec719a985b91b58238f",
                 "01c6224fe7b271e920cfd3735063fb00b091f11170edc667a3d9386904e8b23f",
                 "3d00ca5fe5d8891eb2fd1b23e5646bb540c498e6157a910c5e0d9e398dc67ac2",
@@ -210,8 +213,9 @@
         },
         {
             "path": "AI_ENTRY.md",
-            "current_sha256": "aae6ca2ffe50ef44b823c2ada43e51c38158161fbe26963f58ad5781caf8f180",
+            "current_sha256": "e22c51da41b87c02fbf9bddb9506d5efd4152b1aaceba034cbd9254709f40377",
             "previous_sha256": [
+                "aae6ca2ffe50ef44b823c2ada43e51c38158161fbe26963f58ad5781caf8f180",
                 "14542d74f7bd3894b3f711207854b9fdbff1b351d7781c7ea5b5c743254e3cb8",
                 "3465807eb5427c447214a653e7e2bd961a585655a83f8088c4b1d6bca56ff9ef",
                 "4b9d38cdf16c6345074e65fb6895c831751705f1a2d78e0cea06db796b5cc7ec",
@@ -245,8 +249,9 @@
         },
         {
             "path": "AI_REFERENCE.md",
-            "current_sha256": "4883b0aef60570b05fdb0a3f2776e6d29234acd4efc161f1a76f12b1c1ce5aeb",
+            "current_sha256": "658a48495ec13a89422fc17b63006770f8bb1a121c6dfe98a40d7c600be5e40f",
             "previous_sha256": [
+                "4883b0aef60570b05fdb0a3f2776e6d29234acd4efc161f1a76f12b1c1ce5aeb",
                 "65b5aad8736df3e5e75eaad795620ff26e9a5032f093f810c02c7d02a998a9ad",
                 "d4ee3881ab7d9c72533dda42cac29216c9ac56436bf106f6d9b4f3a8cd400ddf",
                 "7475a00b80787341263818e154efab1fcda8a0a6093ce06101c59ba1903a2d1d",
@@ -260,8 +265,9 @@
         },
         {
             "path": "CLAUDE.md",
-            "current_sha256": "405820308e20eea35acfb53493d8be034c78e2f0678fa6ffb3a2407c893209e6",
+            "current_sha256": "36dd33b182a28dca9d3dc51ce57f0a5422e166efc797d9a611aeab523668423c",
             "previous_sha256": [
+                "405820308e20eea35acfb53493d8be034c78e2f0678fa6ffb3a2407c893209e6",
                 "e79532ea04f4e87d8706795508b17b857e701e128134169f3860454deafcb295",
                 "2c8287f0a9844bd8ce8ce83daf6edc19412fc596d1a2e7dc7f83ef0808789756"
             ],

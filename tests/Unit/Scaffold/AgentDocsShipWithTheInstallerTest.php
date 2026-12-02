@@ -86,6 +86,7 @@ final class AgentDocsShipWithTheInstallerTest extends TestCase
     }
 
     /** From ultimate's AgentsManualStaysShortTest: AGENTS.md is read whole by every agent run. */
+    // verify:accept-test-change step 7e: ultimate no longer carries the agent docs, so the parity test with its copies has nothing to compare; the manifest test above holds the installer's copy
     #[Test]
     public function the_manual_every_run_reads_stays_within_its_budget(): void
     {
@@ -93,30 +94,5 @@ final class AgentDocsShipWithTheInstallerTest extends TestCase
         self::assertIsInt($size);
         self::assertGreaterThan(0, $size);
         self::assertLessThanOrEqual(self::BUDGET, $size, 'AGENTS.md grew: move reference material to AGENTS_DOCTRINE.md, keep the rules here');
-    }
-
-    /**
-     * From update's AgentDocsParityTest: while ultimate still carries its
-     * copies (until step 7e), the installer's are the same bytes.
-     * Standalone, the copy is held to the manifest above: still a check.
-     */
-    #[Test]
-    public function the_shipped_docs_are_the_ones_ultimate_still_carries(): void
-    {
-        $ultimate = dirname(self::installer()) . '/semitexa-ultimate';
-        if (!is_file($ultimate . '/AGENTS.md')) {
-            $this->every_agent_doc_is_in_the_scaffold_with_its_released_history();
-
-            return;
-        }
-        $diverged = [];
-        foreach (self::DOCS as $doc) {
-            $ours = hash_file('sha256', self::installer() . '/scaffold/' . $doc);
-            $theirs = hash_file('sha256', $ultimate . '/' . $doc);
-            if ($ours === false || $theirs === false || $ours !== $theirs) {
-                $diverged[] = $doc;
-            }
-        }
-        self::assertSame([], $diverged, 'run bin/semitexa scaffold:sync-docs');
     }
 }
