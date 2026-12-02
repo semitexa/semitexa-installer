@@ -55,6 +55,47 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
         if ($recreated) {
             self::assertContains('reconnect', $out, 'a new proxy joins the project networks again');
         }
+        if ($running !== null) {
+            self::assertSame(['lock', 'inspect'], array_slice(array_values(array_filter($out, static fn (string $l): bool => in_array($l, ['lock', 'inspect', 'unlock'], true))), 0, 2), 'the image is read once the lock is held');
+            self::assertSame('unlock', array_values(array_filter($out, static fn (string $l): bool => in_array($l, ['lock', 'inspect', 'unlock'], true)))[2] ?? null);
+        }
+    }
+
+    #[Test]
+    public function a_stopped_router_is_left_stopped(): void
+    {
+        // CodeRabbit, installer#142: docker inspect answers for a stopped container too.
+        $out = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_refresh_image; echo "status=$?"', false);
+
+        self::assertSame(['lock', 'inspect', 'unlock', 'status=0'], $out);
+    }
+
+    #[Test]
+    public function two_restarts_never_both_recreate_it_because_the_lock_is_held(): void
+    {
+        // CodeRabbit, installer#142: two restarts that read the same old image
+        // could each recreate the proxy, the older pin last.
+        $out = $this->shell('nginx:1.31.9-alpine', 'nginx:1.31.10-alpine', 'router_lock_acquire() { echo busy; return 1; }; router_refresh_image; echo "status=$?"');
+
+        self::assertSame(['busy', 'status=3'], $out);
+    }
+
+    #[Test]
+    public function each_failure_says_which_stage_it_stopped_at(): void
+    {
+        $upFailed = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_compose() { echo "compose $*" >&3; return 1; }; router_refresh_image; echo "status=$?"');
+        self::assertContains('status=1', $upFailed, 'not moved');
+        self::assertContains('unlock', $upFailed);
+
+        $configFailed = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_generate_nginx_config() { return 1; }; router_refresh_image; echo "status=$?"');
+        self::assertContains('compose up -d proxy', $configFailed);
+        self::assertContains('status=2', $configFailed, 'moved, but its config was not written');
+        self::assertContains('unlock', $configFailed);
+
+        $warnings = self::function('cmd_server_restart');
+        self::assertStringContainsString('2) warn "The shared router was moved', $warnings);
+        self::assertStringContainsString('1) warn "The shared router could not be moved', $warnings);
+        self::assertStringContainsString('3) warn "The shared router was not checked', $warnings);
     }
 
     #[Test]
@@ -70,7 +111,7 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     {
         $out = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_render() { return 1; }; router_refresh_image; echo "status=$?"');
 
-        self::assertSame(['status=1'], $out);
+        self::assertSame(['lock', 'inspect', 'unlock', 'status=1'], $out);
     }
 
     #[Test]
@@ -86,18 +127,20 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     }
 
     /** @return list<string> */
-    private function shell(?string $running, string $pinned, string $snippet): array
+    private function shell(?string $running, string $pinned, string $snippet, bool $up = true): array
     {
         file_put_contents($this->tmp . '/router.sh', 'T=' . escapeshellarg($this->tmp) . "\n"
             . 'ROUTER_COMPOSE="$T/docker-compose.yml"' . "\n"
             . 'RUNNING=' . escapeshellarg((string) $running) . '; PINNED=' . escapeshellarg($pinned) . "\n"
-            . 'docker() { [ -n "$RUNNING" ] || return 1; printf "%s\n" "$RUNNING"; }' . "\n"
+            . 'UP=' . ($up ? 'true' : 'false') . "\n"
+            . 'docker() { echo inspect >&3; [ -n "$RUNNING" ] || return 1; printf "%s %s\n" "$UP" "$RUNNING"; }' . "\n"
+            . 'router_lock_acquire() { echo lock; }; router_lock_release() { echo unlock; }' . "\n"
             . 'router_render() { printf "services:\n  proxy:\n    image: %s\n    container_name: semitexa-router-proxy\n" "$PINNED" > "$ROUTER_COMPOSE"; }' . "\n"
             . 'project_has_shared_domains() { return 0; }; info() { :; }' . "\n"
             // On a descriptor of its own: the restart's output goes to /dev/null.
-            . 'exec 3>&1; router_compose() { echo "compose $*" >&3; }; router_reconnect_all() { echo reconnect; }; router_generate_nginx_config() { :; }' . "\n"
-            . self::function('router_refresh_image') . "\n");
-        $sh = '. ' . escapeshellarg($this->tmp . '/router.sh') . "\n" . $snippet;
+            . 'router_compose() { echo "compose $*" >&3; }; router_reconnect_all() { echo reconnect; }; router_generate_nginx_config() { :; }' . "\n"
+            . self::function('router_refresh_image') . "\n" . self::function('router_refresh_image_locked') . "\n");
+        $sh = "exec 3>&1\n. " . escapeshellarg($this->tmp . '/router.sh') . "\n" . $snippet;
         $raw = (string) shell_exec('env -i PATH=/usr/bin:/bin sh -c ' . escapeshellarg($sh) . ' 2>&1');
 
         return array_values(array_filter(explode("\n", $raw), static fn (string $line): bool => $line !== ''));
