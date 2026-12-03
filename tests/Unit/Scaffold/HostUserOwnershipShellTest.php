@@ -219,10 +219,13 @@ final class HostUserOwnershipShellTest extends TestCase
 
     private function shell(string $call, string $merged, bool $rootless = false): string
     {
-        preg_match_all('/^(docker_is_rootless|env_export_compose_context|project_ownership_reclaim)\(\) \{\n.*?^\}$/ms', $this->script(), $m);
-        self::assertCount(3, $m[0], 'the three helpers must still exist in bin/semitexa');
+        // images_built_here decides whether the handover builds (SEMITEXA_IMAGE_BUILD, installer#145); unset, it builds as before.
+        preg_match_all('/^(docker_is_rootless|env_export_compose_context|images_built_here|project_ownership_reclaim)\(\) \{\n.*?^\}$/ms', $this->script(), $m);
+        // verify:accept-test-change the handover now calls images_built_here, a fourth helper the shell needs; the three earlier ones are still required
+        self::assertCount(4, $m[0], 'the four helpers must still exist in bin/semitexa');
 
         $sh = 'warn(){ printf "WARN: %s\n" "$*"; }; error(){ printf "ERROR: %s\n" "$*"; }; info(){ printf "%s\n" "$*"; }; '
+            . 'env_val(){ printf "%s" "${2:-}"; }; '
             . 'env_merged_lines(){ [ -n "$MERGED" ] && printf "%b\n" "$MERGED"; }' . "\n"
             . implode("\n", $m[0]) . "\n" . $call;
 
