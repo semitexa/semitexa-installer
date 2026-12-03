@@ -3010,10 +3010,10 @@ project_ownership_reclaim() {
     # line, which names the wrong cause. In a subshell: run_compose assigns
     # _compose/_overlays, and a caller (test:run, between choosing the test
     # overlay and using it) keeps its own.
-    ( _reclaim_build="$(run_compose build app 2>&1)" || {
+    ( if ! images_built_here; then :; elif ! _reclaim_build="$(run_compose build app 2>&1)"; then
           warn "Could not build the app image for the ownership handover; trying the existing one:"
           printf '%s\n' "$_reclaim_build" | tail -n 5 >&2
-      }
+      fi
       run_compose run --rm --no-deps -T --user 0:0 app \
         find /var/www/html -xdev "$@" -exec chown -h "$_reclaim_uid:$_reclaim_gid" {} + ) \
         || warn "The ownership handover container failed (see above)."
@@ -3159,7 +3159,12 @@ server_start_compose_up_shown() {
     _ssu_rc_file="$(mktemp)"
     # Subshell + `set +e` so a non-zero compose exit doesn't abort the outer
     # script. tee preserves the developer's real-time view of the build.
-    ( set +e; run_compose up -d --build; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
+    _ssu_build=--build
+    if ! images_built_here; then
+        prebuilt_images_ready || { rm -f "$_ssu_rc_file"; return 1; }
+        _ssu_build=--no-build
+    fi
+    ( set +e; run_compose up -d "$_ssu_build"; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
     _ssu_rc="$(cat "$_ssu_rc_file" 2>/dev/null || echo 1)"
     rm -f "$_ssu_rc_file"
     return "$_ssu_rc"
@@ -3169,7 +3174,9 @@ server_start_compose_up_shown() {
 # step wraps the shown one, so the file $1 has the output in both modes, and
 # also when a quiet step has no log to write and runs loud.
 server_start_compose_up() {
-    run_quiet_step "$2" "Building and starting the containers" server_start_compose_up_shown "$1"
+    _sscu_label="Building and starting the containers"
+    images_built_here || _sscu_label="Starting the containers from the loaded images"
+    run_quiet_step "$2" "$_sscu_label" server_start_compose_up_shown "$1"
 }
 
 # Wraps `run_compose up -d --build`, capturing exit + log so we can offer to
@@ -3553,12 +3560,44 @@ cmd_server_stop() {
 #  server:restart
 # ═══════════════════════════════════════════════════════════════════════
 
+# A host that runs images built elsewhere sets SEMITEXA_IMAGE_BUILD=off: a
+# production server, where a build compiles Swoole for minutes with the site
+# down (semitexa.com, 2026-11-20). Start and restart then never build; they use
+# the images already loaded (docker save | ssh <host> docker load).
+images_built_here() {
+    case "$(env_val SEMITEXA_IMAGE_BUILD on)" in
+        off|0|false|no) return 1 ;;
+    esac
+    return 0
+}
+
+# Under SEMITEXA_IMAGE_BUILD=off, before anything is stopped: the images that
+# can be pulled are pulled, and an image this stack builds that is not loaded
+# refuses the start, so a restart never takes the site down to find it missing.
+prebuilt_images_ready() {
+    run_compose pull --quiet --ignore-buildable "$@" || return 1
+    _pir_missing=""
+    for _pir_image in $(run_compose config --images "$@"); do
+        docker image inspect "$_pir_image" >/dev/null 2>&1 || _pir_missing="$_pir_missing $_pir_image"
+    done
+    [ -z "$_pir_missing" ] && return 0
+    error "SEMITEXA_IMAGE_BUILD=off and these images are not on this host:$_pir_missing"
+    info "Build them where building is allowed and load them here: docker save <image> | ssh <host> docker load"
+    return 1
+}
+
 # `docker compose build` for a restart: success is silent, failure is a warning
 # and the caller starts the containers from the images it already has. Never
 # an exit — a restart that cannot rebuild must still bring the stack back up.
+# Under SEMITEXA_IMAGE_BUILD=off nothing is built, and a missing image returns 1
+# before the caller stops anything.
 # Nothing is hidden: the compose output stays on screen, and the warning names
 # the consequence (a possibly stale image) and the way out.
 server_restart_build_or_warn() {
+    if ! images_built_here; then
+        prebuilt_images_ready "$@"
+        return
+    fi
     if run_compose build "$@"; then
         return 0
     fi
@@ -3653,7 +3692,7 @@ cmd_server_restart() {
     # the restart goes ahead on the images that already exist, and says so.
     if [ -n "$_service" ]; then
         info "Recreating service: $_service"
-        server_restart_build_or_warn "$_service"
+        server_restart_build_or_warn "$_service" || exit 1
         run_compose up -d --no-build --force-recreate --no-deps "$_service"
         # The app alone was recreated: the worker still runs the code it loaded.
         if [ "$_service" = "app" ]; then
@@ -3667,7 +3706,7 @@ cmd_server_restart() {
             error "Not restarting: the running containers are left as they are. Make var/run writable, then run server:restart again."
             exit 1
         fi
-        server_restart_build_or_warn
+        server_restart_build_or_warn || exit 1
         _overlays="$(compose_all_args)"
         router_detach_project
         # shellcheck disable=SC2086

@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Installer\Tests\Unit\Scaffold;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * A production server runs images built elsewhere: on semitexa.com a build on
+ * the server compiled Swoole for ten minutes with the site down (2026-11-20),
+ * and since then images are built locally and loaded with docker save | ssh
+ * docker load. The current bin/semitexa built on every start and restart
+ * (`up --build`, `compose build`), so a server could not run it: found on
+ * 2026-12-03 while rehearsing semitexa.com's move onto the current scaffold.
+ * SEMITEXA_IMAGE_BUILD=off builds nothing, and a missing image refuses before
+ * anything is stopped.
+ */
+final class ImagesBuiltElsewhereTest extends TestCase
+{
+    private string $tmp = '';
+
+    protected function setUp(): void
+    {
+        $this->tmp = sys_get_temp_dir() . '/images-elsewhere-' . bin2hex(random_bytes(4));
+        mkdir($this->tmp);
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->tmp));
+    }
+
+    #[Test]
+    public function a_restart_builds_where_building_is_allowed(): void
+    {
+        $run = $this->runShell('server_restart_build_or_warn', build: 'on', loaded: []);
+
+        self::assertSame(0, $run['status']);
+        self::assertSame('build', $run['compose']);
+    }
+
+    #[Test]
+    public function a_restart_off_builds_nothing_when_every_image_is_loaded(): void
+    {
+        $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['proj-app', 'mysql:8.4']);
+
+        self::assertSame(0, $run['status'], $run['stderr']);
+        self::assertSame("pull --quiet --ignore-buildable\nconfig --images", $run['compose'], 'nothing built');
+    }
+
+    #[Test]
+    public function a_restart_off_refuses_before_stopping_when_an_image_is_missing(): void
+    {
+        $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['mysql:8.4']);
+
+        self::assertSame(1, $run['status']);
+        self::assertSame("pull --quiet --ignore-buildable
+config --images", $run['compose'], 'nothing built, nothing stopped');
+        self::assertStringContainsString('not on this host: proj-app', $run['stderr']);
+        self::assertStringContainsString('docker save', $run['stderr']);
+    }
+
+    #[Test]
+    public function every_restart_path_stops_on_that_refusal_and_start_never_builds_when_off(): void
+    {
+        $script = $this->script();
+
+        // Both restart paths: the refusal comes before `down` or the recreate.
+        self::assertSame(2, substr_count($script, "server_restart_build_or_warn || exit 1\n") + substr_count($script, "server_restart_build_or_warn \"\$_service\" || exit 1\n"));
+        self::assertSame(1, preg_match('/^server_start_compose_up_shown\(\) \{\n.*?^\}$/ms', $script, $start));
+        self::assertStringContainsString('_ssu_build=--no-build', $start[0]);
+        self::assertStringContainsString('prebuilt_images_ready ||', $start[0]);
+        self::assertStringContainsString('run_compose up -d "$_ssu_build"', $start[0]);
+        self::assertSame(1, preg_match('/^project_ownership_reclaim\(\) \{\n.*?^\}$/ms', $script, $reclaim));
+        self::assertStringContainsString('if ! images_built_here; then :; elif ! _reclaim_build="$(run_compose build app', $reclaim[0]);
+    }
+
+    /**
+     * @param list<string> $loaded images `docker image inspect` finds
+     * @return array{status: int, compose: string, stderr: string}
+     */
+    private function runShell(string $call, string $build, array $loaded): array
+    {
+        $log = $this->tmp . '/compose.log';
+        @unlink($log);
+        file_put_contents($this->tmp . '/docker', "#!/bin/sh\ncase \" " . implode(' ', $loaded) . " \" in *\" \$3 \"*) exit 0 ;; esac\nexit 1\n");
+        chmod($this->tmp . '/docker', 0755);
+        $script = $this->script();
+        $functions = '';
+        foreach (['images_built_here', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
+            self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
+            $functions .= $m[0] . "\n";
+        }
+        $sh = "env_val() { case \$1 in SEMITEXA_IMAGE_BUILD) printf %s " . escapeshellarg($build) . " ;; *) printf %s \"\${2:-}\" ;; esac; }\n"
+            . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$1\" in config) printf 'proj-app\\nmysql:8.4\\n' ;; esac; return 0; }\n"
+            . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\" >&2; }\nwarn() { echo \"\$*\" >&2; }\n"
+            . $functions . $call;
+        $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        $status = proc_close($proc);
+
+        return ['status' => $status, 'compose' => is_file($log) ? trim((string) file_get_contents($log)) : '', 'stderr' => $stderr];
+    }
+
+    private function script(): string
+    {
+        return (string) file_get_contents(dirname(__DIR__, 3) . '/scaffold/bin/semitexa');
+    }
+}
