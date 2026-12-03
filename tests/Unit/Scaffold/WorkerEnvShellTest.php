@@ -116,7 +116,8 @@ final class WorkerEnvShellTest extends TestCase
         [$status, , $ran] = $this->restart();
 
         self::assertSame(0, $status);
-        self::assertSame(['build', 'docker -f docker-compose.yml down --remove-orphans', 'run_compose up -d --no-build'], $ran);
+        // verify:accept-test-change the up now goes through compose_up_loaded (SEMITEXA_IMAGE_BUILD=off, installer#145); same call, same order
+        self::assertSame(['build', 'docker -f docker-compose.yml down --remove-orphans', 'compose_up_loaded -d --no-build'], $ran);
         self::assertFileExists($this->root . '/var/run/worker.env');
     }
 
@@ -140,6 +141,7 @@ final class WorkerEnvShellTest extends TestCase
             // The wait for the app to answer is ServerStartWaitsForTheAppTest's: here it answers.
             . 'server_start_wait_for_app(){ :; }' . "\n"
             . 'server_restart_build_or_warn(){ echo build >> "$RAN_LOG"; }; run_compose(){ echo "run_compose $*" >> "$RAN_LOG"; }' . "\n"
+            . 'compose_up_loaded(){ echo "compose_up_loaded $*" >> "$RAN_LOG"; }' . "\n"
             . implode("\n", $m[0]) . "\n(cmd_server_restart); echo \"status=\$?\"";
         $out = (string) shell_exec(sprintf(
             'env -i PATH=/usr/bin:/bin PROJECT_ROOT=%s FAKE_DOCKER=%s RAN_LOG=%s sh -c %s 2>&1',

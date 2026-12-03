@@ -3010,11 +3010,23 @@ project_ownership_reclaim() {
     # line, which names the wrong cause. In a subshell: run_compose assigns
     # _compose/_overlays, and a caller (test:run, between choosing the test
     # overlay and using it) keeps its own.
-    ( _reclaim_build="$(run_compose build app 2>&1)" || {
+    # Under SEMITEXA_IMAGE_BUILD=off nothing is built, and `run` would build a
+    # missing image by itself (review, installer#145): without the app image
+    # loaded, the handover waits, and the start that follows refuses. With it
+    # loaded, the run never asks a registry (review, installer#145, round 3).
+    ( _reclaim_no_pull=""
+      if ! images_built_here; then
+          _reclaim_no_pull=1
+          if ! _reclaim_missing="$(service_own_image_not_loaded app)" || [ -n "$_reclaim_missing" ]; then
+              warn "SEMITEXA_IMAGE_BUILD=off and the app image is not on this host: the ownership handover waits for it."
+              exit 0
+          fi
+      elif ! _reclaim_build="$(run_compose build app 2>&1)"; then
           warn "Could not build the app image for the ownership handover; trying the existing one:"
           printf '%s\n' "$_reclaim_build" | tail -n 5 >&2
-      }
-      run_compose run --rm --no-deps -T --user 0:0 app \
+      fi
+      # shellcheck disable=SC2086 # "--pull never" is two words, or none
+      run_compose run --rm ${_reclaim_no_pull:+--pull never} --no-deps -T --user 0:0 app \
         find /var/www/html -xdev "$@" -exec chown -h "$_reclaim_uid:$_reclaim_gid" {} + ) \
         || warn "The ownership handover container failed (see above)."
 
@@ -3159,7 +3171,12 @@ server_start_compose_up_shown() {
     _ssu_rc_file="$(mktemp)"
     # Subshell + `set +e` so a non-zero compose exit doesn't abort the outer
     # script. tee preserves the developer's real-time view of the build.
-    ( set +e; run_compose up -d --build; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
+    _ssu_build=--build
+    if ! images_built_here; then
+        prebuilt_images_ready || { rm -f "$_ssu_rc_file"; return 1; }
+        _ssu_build=--no-build
+    fi
+    ( set +e; compose_up_loaded -d "$_ssu_build"; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
     _ssu_rc="$(cat "$_ssu_rc_file" 2>/dev/null || echo 1)"
     rm -f "$_ssu_rc_file"
     return "$_ssu_rc"
@@ -3169,7 +3186,9 @@ server_start_compose_up_shown() {
 # step wraps the shown one, so the file $1 has the output in both modes, and
 # also when a quiet step has no log to write and runs loud.
 server_start_compose_up() {
-    run_quiet_step "$2" "Building and starting the containers" server_start_compose_up_shown "$1"
+    _sscu_label="Building and starting the containers"
+    images_built_here || _sscu_label="Starting the containers from the loaded images"
+    run_quiet_step "$2" "$_sscu_label" server_start_compose_up_shown "$1"
 }
 
 # Wraps `run_compose up -d --build`, capturing exit + log so we can offer to
@@ -3553,12 +3572,117 @@ cmd_server_stop() {
 #  server:restart
 # ═══════════════════════════════════════════════════════════════════════
 
+# A host that runs images built elsewhere sets SEMITEXA_IMAGE_BUILD=off: a
+# production server, where a build compiles Swoole for minutes with the site
+# down (semitexa.com, 2026-11-20). Start and restart then never build; they use
+# the images already loaded (docker save | ssh <host> docker load).
+images_built_here() {
+    case "$(env_val SEMITEXA_IMAGE_BUILD on)" in
+        off|0|false|no) return 1 ;;
+    esac
+    return 0
+}
+
+# The image compose runs a service from: the service's own `image:`, or the
+# name compose gives an image it builds, <project>-<service>
+# (<project>_<service> under COMPOSE_COMPATIBILITY). Read from the
+# canonical YAML of `config`. `config --images app` is no answer: it lists every
+# image app depends on, and with the worker overlay that is the whole stack
+# (review, installer#145). Returns 1 when compose cannot say.
+service_image() {
+    _si_yaml="$(run_compose config)" || return 1
+    # COMPOSE_COMPATIBILITY names built images <project>_<service> (review,
+    # installer#145). run_compose exports .env over the environment, so the
+    # value compose sees is .env's, then the caller's; true as Go reads it.
+    case "$(env_val COMPOSE_COMPATIBILITY "${COMPOSE_COMPATIBILITY:-}")" in
+        1|t|T|true|TRUE|True) _si_separator=_ ;;
+        *) _si_separator=- ;;
+    esac
+    printf '%s\n' "$_si_yaml" | awk -v svc="$1" -v sep="$_si_separator" '
+        /^name: / { name = $2 }
+        /^services:$/ { in_services = 1; next }
+        in_services && /^[^ ]/ { in_services = 0 }
+        in_services && /^  [^ ]/ { current = $1; sub(/:$/, "", current); if (current == svc) found = 1; next }
+        in_services && current == svc && /^    image: / { image = $2 }
+        END {
+            gsub(/"/, "", image); gsub(/"/, "", name)
+            if (!found || name == "") exit 1
+            print (image != "" ? image : name sep svc)
+        }'
+}
+
+# The image a service runs from when it is not on this host, nothing when it
+# is. The handover runs app with --no-deps, so only app's own image counts.
+# Returns 1 when compose cannot say.
+service_own_image_not_loaded() {
+    _soi_image="$(service_image "$1")" || return 1
+    [ -n "$_soi_image" ] || return 1
+    docker image inspect "$_soi_image" >/dev/null 2>&1 || printf '%s\n' "$_soi_image"
+    return 0
+}
+
+# The images of the given services (every one when none is named) that are
+# not on this host, one per line. Returns 1 when compose cannot list them.
+images_not_loaded() {
+    _inl_list="$(run_compose config --images "$@")" || return 1
+    [ -n "$_inl_list" ] || return 1
+    for _inl_image in $_inl_list; do
+        docker image inspect "$_inl_image" >/dev/null 2>&1 || printf '%s\n' "$_inl_image"
+    done
+    return 0
+}
+
+# Under SEMITEXA_IMAGE_BUILD=off nothing reaches this host but what was loaded
+# into it: no build, and no pull either (review, installer#145, round 3). A
+# pull that failed sent `up` back to the registry and left a stopped stack.
+# Before anything is stopped, a missing image refuses the start or restart.
+# A full start needs every image of the stack. A named restart recreates its
+# services with --no-deps, so only their own images count. A list compose
+# cannot give refuses too, or nothing would be checked.
+prebuilt_images_ready() {
+    if [ "$#" -gt 0 ]; then
+        _pir_missing=""
+        for _pir_service in "$@"; do
+            if ! _pir_one="$(service_own_image_not_loaded "$_pir_service")"; then
+                error "SEMITEXA_IMAGE_BUILD=off and the image of $_pir_service could not be read (docker compose config)."
+                return 1
+            fi
+            _pir_missing="$_pir_missing $_pir_one"
+        done
+    elif ! _pir_missing="$(images_not_loaded)"; then
+        error "SEMITEXA_IMAGE_BUILD=off and the images this stack needs could not be listed (docker compose config --images)."
+        return 1
+    fi
+    # shellcheck disable=SC2086 # one word per image
+    _pir_missing="$(printf '%s ' $_pir_missing)"
+    [ -z "${_pir_missing% }" ] && return 0
+    error "SEMITEXA_IMAGE_BUILD=off and these images are not on this host: $_pir_missing"
+    info "Build or pull them where that is allowed and load them here: docker save <image> | ssh <host> docker load"
+    return 1
+}
+
+# `docker compose up` that, under SEMITEXA_IMAGE_BUILD=off, takes the loaded
+# images as they are and never asks a registry.
+compose_up_loaded() {
+    if images_built_here; then
+        run_compose up "$@"
+    else
+        run_compose up --pull never "$@"
+    fi
+}
+
 # `docker compose build` for a restart: success is silent, failure is a warning
 # and the caller starts the containers from the images it already has. Never
 # an exit — a restart that cannot rebuild must still bring the stack back up.
+# Under SEMITEXA_IMAGE_BUILD=off nothing is built, and a missing image returns 1
+# before the caller stops anything.
 # Nothing is hidden: the compose output stays on screen, and the warning names
 # the consequence (a possibly stale image) and the way out.
 server_restart_build_or_warn() {
+    if ! images_built_here; then
+        prebuilt_images_ready "$@"
+        return
+    fi
     if run_compose build "$@"; then
         return 0
     fi
@@ -3653,8 +3777,8 @@ cmd_server_restart() {
     # the restart goes ahead on the images that already exist, and says so.
     if [ -n "$_service" ]; then
         info "Recreating service: $_service"
-        server_restart_build_or_warn "$_service"
-        run_compose up -d --no-build --force-recreate --no-deps "$_service"
+        server_restart_build_or_warn "$_service" || exit 1
+        compose_up_loaded -d --no-build --force-recreate --no-deps "$_service"
         # The app alone was recreated: the worker still runs the code it loaded.
         if [ "$_service" = "app" ]; then
             worker_reload_code
@@ -3667,12 +3791,12 @@ cmd_server_restart() {
             error "Not restarting: the running containers are left as they are. Make var/run writable, then run server:restart again."
             exit 1
         fi
-        server_restart_build_or_warn
+        server_restart_build_or_warn || exit 1
         _overlays="$(compose_all_args)"
         router_detach_project
         # shellcheck disable=SC2086
         $_compose $_overlays down --remove-orphans
-        run_compose up -d --no-build
+        compose_up_loaded -d --no-build
     fi
     # A router still on an older nginx than this project pins is created again.
     _refresh=0

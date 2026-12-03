@@ -60,6 +60,23 @@ final class HostUserOwnershipShellTest extends TestCase
         ));
     }
 
+    /** Off, the loaded app image hands the files over and no registry is asked (review, installer#145, round 3). */
+    #[Test]
+    public function off_hands_over_from_the_loaded_image_without_asking_a_registry(): void
+    {
+        $out = $this->shell(
+            'env_val(){ case $1 in SEMITEXA_IMAGE_BUILD) printf off ;; *) printf "%s" "${2:-}" ;; esac; }; '
+            . 'service_own_image_not_loaded(){ :; }; '
+            . 'find(){ [ -f "$PROJECT_ROOT/.done" ] || echo "$PROJECT_ROOT/var/cache/x"; }; '
+            . 'run_compose(){ echo "COMPOSE $*"; : > "$PROJECT_ROOT/.done"; }; project_ownership_reclaim; echo rc=$?',
+            "SEMITEXA_UID=2000\nSEMITEXA_GID=2001",
+        );
+
+        self::assertStringContainsString('COMPOSE run --rm --pull never --no-deps -T --user 0:0 app find /var/www/html', $out);
+        self::assertStringNotContainsString('COMPOSE build', $out);
+        self::assertStringEndsWith('rc=0', $out);
+    }
+
     #[Test]
     public function root_owned_files_go_to_the_ids_the_services_run_as(): void
     {
@@ -219,10 +236,13 @@ final class HostUserOwnershipShellTest extends TestCase
 
     private function shell(string $call, string $merged, bool $rootless = false): string
     {
-        preg_match_all('/^(docker_is_rootless|env_export_compose_context|project_ownership_reclaim)\(\) \{\n.*?^\}$/ms', $this->script(), $m);
-        self::assertCount(3, $m[0], 'the three helpers must still exist in bin/semitexa');
+        // images_built_here decides whether the handover builds (SEMITEXA_IMAGE_BUILD, installer#145); unset, it builds as before.
+        preg_match_all('/^(docker_is_rootless|env_export_compose_context|images_built_here|project_ownership_reclaim)\(\) \{\n.*?^\}$/ms', $this->script(), $m);
+        // verify:accept-test-change the handover now calls images_built_here, a fourth helper the shell needs; the three earlier ones are still required
+        self::assertCount(4, $m[0], 'the four helpers must still exist in bin/semitexa');
 
         $sh = 'warn(){ printf "WARN: %s\n" "$*"; }; error(){ printf "ERROR: %s\n" "$*"; }; info(){ printf "%s\n" "$*"; }; '
+            . 'env_val(){ printf "%s" "${2:-}"; }; '
             . 'env_merged_lines(){ [ -n "$MERGED" ] && printf "%b\n" "$MERGED"; }' . "\n"
             . implode("\n", $m[0]) . "\n" . $call;
 
