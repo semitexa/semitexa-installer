@@ -122,6 +122,14 @@ cp /installer/scaffold/docker-compose.e2e.yml              /app/docker-compose.e
 # What test:run needs to run E2E tests: the runner's image is built here, not pulled.
 mkdir -p /app/docker/e2e-runner
 cp /installer/scaffold/docker/e2e-runner/Dockerfile        /app/docker/e2e-runner/Dockerfile
+# The edge (Caddy) for a project on the internet: loaded when .env sets EDGE_DOMAINS.
+cp /installer/scaffold/docker-compose.edge.yml             /app/docker-compose.edge.yml
+# The contents, into the directory: a --force run over a project that has it
+# refreshes the framework's files in place (cp -R of the directory nested a
+# second edge/ inside the first). A project's own files in routes/ and sites/
+# are kept; only the READMEs there are the framework's.
+mkdir -p /app/docker/edge
+cp -R /installer/scaffold/docker/edge/.                    /app/docker/edge/
 cp /installer/scaffold/playwright.config.ts                /app/playwright.config.ts
 cp /installer/scaffold/docker-compose.override.yml.example /app/docker-compose.override.yml.example
 cp /installer/scaffold/.env.default                        /app/.env.default
@@ -207,6 +215,7 @@ chown "${_uid}:${_gid}" \
     /app/docker-compose.worker.yml \
     /app/docker-compose.test.yml \
     /app/docker-compose.e2e.yml \
+    /app/docker-compose.edge.yml \
     /app/playwright.config.ts \
     /app/docker-compose.override.yml.example \
     /app/.env.default \

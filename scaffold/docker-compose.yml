@@ -4,6 +4,7 @@
 #   DB_DRIVER=mysql → docker-compose.mysql.yml
 #   REDIS_HOST set  → docker-compose.redis.yml
 #   EVENTS_ASYNC=1  → docker-compose.nats.yml
+#   EDGE_DOMAINS set → docker-compose.edge.yml (Caddy in front, on the internet)
 services:
   app:
     build: .
@@ -270,6 +271,7 @@ services:
                  docker-compose.yml docker-compose.mysql.yml \
                  docker-compose.redis.yml docker-compose.nats.yml \
                  docker-compose.ollama.yml docker-compose.worker.yml \
+                 docker-compose.edge.yml \
                  docker-compose.override.yml.example \
                  bin/semitexa
         do

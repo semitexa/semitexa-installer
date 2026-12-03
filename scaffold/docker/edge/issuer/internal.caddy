@@ -1,0 +1,2 @@
+# Caddy's own local CA: for a rehearsal on a machine the internet cannot reach.
+cert_issuer internal

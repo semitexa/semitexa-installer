@@ -1,0 +1,9 @@
+# A project's rules for its site: one file per concern. They run in the order
+# written, after the framework's guard and before the app, so a rule that
+# answers a request (respond, redir, file_server in a handle) keeps it from the app.
+# Example, a fixed answer:
+# handle /robots.txt {
+#     respond "User-agent: *" 200
+# }
+# The edge drops X-Tenant-ID (or TENANCY_HEADER_NAME) and X-Environment from
+# every request: a header the app believes from its proxy is the edge's to set.

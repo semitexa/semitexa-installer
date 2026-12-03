@@ -33,7 +33,11 @@ final class AppPortStaysOnThisMachineTest extends TestCase
             }
         }
 
-        self::assertSame(['docker-compose.yml' => ['"${SWOOLE_BIND:-127.0.0.1}:${SWOOLE_PORT:-8080}:${SWOOLE_PORT:-8080}"']], $published, 'a port published on every interface opens the dev server to the network');
+        // verify:accept-test-change the edge is the public face of a project on the internet: its 80 and 443 are open on purpose, and it is loaded only where .env sets EDGE_DOMAINS, never on a dev machine
+        self::assertSame([
+            'docker-compose.edge.yml' => ['"${EDGE_BIND:-}${EDGE_BIND:+:}${EDGE_HTTP_PORT:-80}:80"', '"${EDGE_BIND:-}${EDGE_BIND:+:}${EDGE_HTTPS_PORT:-443}:443"'],
+            'docker-compose.yml' => ['"${SWOOLE_BIND:-127.0.0.1}:${SWOOLE_PORT:-8080}:${SWOOLE_PORT:-8080}"'],
+        ], $published, 'a port published on every interface opens the dev server to the network; only the edge, which serves the internet, may');
     }
 
     /** Review, ultimate#145: every entry under a ports: key, quoted, bare or long syntax, is read; none is skipped. */

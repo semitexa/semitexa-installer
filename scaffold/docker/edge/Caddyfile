@@ -1,0 +1,80 @@
+# The edge: Caddy in front of the app, for a project served on the internet.
+#
+# Loaded by bin/semitexa when .env sets EDGE_DOMAINS (docker-compose.edge.yml).
+# A framework file, kept current by `bin/semitexa update`. A project's own rules
+# go in routes/*.caddy (inside the site, before the app) and sites/*.caddy
+# (site blocks of their own, such as a www redirect), never here.
+#
+#   EDGE_DOMAINS  the domains served, space-separated; each gets a certificate
+#   EDGE_ISSUER   letsencrypt (default), letsencrypt-http01 (no TLS-ALPN, for
+#                 a staged start behind another server), or internal (a local CA)
+#   EDGE_TRUST    none (default), or cloudflare: whose client-IP header to believe
+{
+	import issuer/{$EDGE_ISSUER:letsencrypt}.caddy
+	servers {
+		# HTTP/3 needs 443/udp open end to end: off until a deployer checks it.
+		protocols h1 h2
+		import trust/{$EDGE_TRUST:none}.caddy
+	}
+}
+
+# What every site that reaches the app gets, in this order: the guard, then the
+# project's own rules for that site, then the app. Caddy sorts the directives of
+# a site by kind, not by where they are written, so a project's file_server in
+# routes/ ran after reverse_proxy, which answers everything, and never at all;
+# inside `route` they run as written (review, installer#144).
+(semitexa_guard) {
+	# Development tools stay off the internet. The app refuses them to a caller
+	# that is not this machine too; this keeps them from being reached at all.
+	# Every public framework route starts /__semitexa (the KISS and HUG doors,
+	# the locale switch, the error pages: TransportDoorPolicy).
+	@devtools {
+		path /__* /metrics /metrics/*
+		not path /__semitexa*
+	}
+	respond @devtools 404
+
+	# Swoole's own limit (SWOOLE_PACKAGE_MAX_LENGTH, 32 MB): bigger is refused here.
+	request_body {
+		max_size 32MB
+	}
+
+	# Headers the app believes from its trusted proxy, which the edge is: the
+	# tenant and the environment (semitexa/tenancy HeaderStrategy). From the
+	# internet a client would choose them; only the edge may set them.
+	request_header -{$TENANCY_HEADER_NAME:X-Tenant-ID}
+	request_header -X-Environment
+}
+
+(semitexa_proxy) {
+	reverse_proxy app:{$SWOOLE_PORT:8080} {
+		# The client as the edge resolved it: Caddy otherwise appends its own
+		# peer, which behind Cloudflare is Cloudflare, and the app trusts only
+		# the edge (TRUSTED_PROXIES, set by docker-compose.edge.yml).
+		header_up X-Forwarded-For {client_ip}
+		# The host this request came to, not one a trusted peer passed on.
+		header_up X-Forwarded-Host {host}
+		# A config reload keeps open SSE streams for this long instead of
+		# dropping every one at once.
+		stream_close_delay 5m
+	}
+}
+
+# For a project's own site block in sites/*.caddy that serves the app:
+# `import semitexa_app`, or the block skips every rule above.
+(semitexa_app) {
+	route {
+		import semitexa_guard
+		import semitexa_proxy
+	}
+}
+
+{$EDGE_DOMAINS} {
+	route {
+		import semitexa_guard
+		import routes/*.caddy
+		import semitexa_proxy
+	}
+}
+
+import sites/*.caddy
