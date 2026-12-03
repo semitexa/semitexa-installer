@@ -196,8 +196,8 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
         self::assertStringContainsString('server_name shop.test;', $nginx);
         self::assertStringContainsString('proxy_pass http://host.docker.internal:9555;', $nginx, 'a container name that is not one falls back to the host port');
         self::assertStringNotContainsString('evil', $nginx);
-        // Only a route nginx takes is published (review, installer#111).
-        self::assertSame("address=/shop.test/127.0.0.1\n", file_get_contents($this->tmp . '/dns-domains.conf'));
+        // DNS publishes no entry at all, so no hostile one: one wildcard (tk-router-wildcard-test-dns).
+        self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns-domains.conf'));
     }
 
     /**
@@ -219,7 +219,7 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
         ));
         // Both read the entry: a renderer that returned before it could not clobber anything (review, ultimate#165).
         self::assertStringContainsString('server_name zzz.test;', (string) file_get_contents($this->tmp . '/domains.conf'));
-        self::assertStringContainsString('address=/zzz.test/', (string) file_get_contents($this->tmp . '/dns.conf'));
+        self::assertSame("address=/test/127.0.0.1\n", (string) file_get_contents($this->tmp . '/dns.conf'), 'DNS reads no entry: one wildcard');
     }
 
     #[Test]
@@ -321,11 +321,11 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
         self::assertSame(['router'], $this->shell($functions, $render . 'export COMPOSE_PROJECT_NAME=router; router_generate_nginx_config && router_generate_dns_config && sh -c \'printf "%s\\n" "${COMPOSE_PROJECT_NAME-unset}"\''));
         // That run read the entry: a renderer that returned early could not have changed anything (review, ultimate#166).
         self::assertStringContainsString('server_name demo.test;', (string) file_get_contents($this->tmp . '/domains.conf'));
-        self::assertSame("address=/demo.test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'));
+        self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'));
         unlink($this->tmp . '/domains.conf');
         unlink($this->tmp . '/dns.conf');
         self::assertSame(['unset'], $this->shell($functions, $render . 'unset COMPOSE_PROJECT_NAME; router_generate_nginx_config && router_generate_dns_config && printf "%s\n" "${COMPOSE_PROJECT_NAME-unset}"'));
-        self::assertSame("address=/demo.test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'), 'the entry was read');
+        self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'), 'one wildcard');
     }
 
     /**

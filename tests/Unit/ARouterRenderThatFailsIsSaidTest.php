@@ -22,8 +22,8 @@ final class ARouterRenderThatFailsIsSaidTest extends TestCase
     private const NGINX_SAID = "WARN Could not write the shared router's nginx config in %s/router/nginx/generated: the router keeps the config it had, "
         . 'without what was registered or moved since. Free space there or make it writable, then run this again.';
 
-    private const DNS_SAID = "WARN Could not write the shared router's DNS config in %s/router/dns/generated: the router keeps the config it had, "
-        . 'without what was registered or removed since. Free space there or make it writable, then run this again.';
+    private const DNS_SAID = "WARN Could not write the shared router's DNS config in %s/router/dns/generated: the router keeps the config it had. "
+        . 'Free space there or make it writable, then run this again.';
 
     /** A disk that fills during the render: cat writes the start of a file and fails. */
     private const CAT_ON_A_FULL_DISK = 'cat() { if [ "$#" -eq 0 ]; then printf "server { cut"; return 1; fi; command cat "$@"; }' . "\n";
@@ -89,7 +89,7 @@ final class ARouterRenderThatFailsIsSaidTest extends TestCase
         self::assertStringContainsString('proxy_pass http://host.docker.internal:9501;', $this->read('nginx/generated/domains.conf'));
         self::assertStringContainsString('listen 80 default_server;', $this->read('nginx/generated/default.conf'));
         self::assertStringContainsString('conf-file=/etc/dnsmasq.d/domains.conf', $this->read('dns/generated/dnsmasq.conf'));
-        self::assertSame("address=/shop.test/127.0.0.1\n", $this->read('dns/generated/domains.conf'));
+        self::assertSame("address=/test/127.0.0.1\n", $this->read('dns/generated/domains.conf'), 'one wildcard, whatever the registry holds');
         // Asked of the file again, not of what PHP remembers of the first look.
         clearstatcache();
         self::assertSame($inode, fileinode($this->tmp . '/router/nginx/generated/domains.conf'), 'written over, not moved onto');
@@ -185,7 +185,7 @@ final class ARouterRenderThatFailsIsSaidTest extends TestCase
         // Again when the render works: the routes are written and the proxy takes them.
         self::assertSame(['compose restart proxy', 'routes follow'], $this->shell($registration));
         self::assertStringContainsString('proxy_pass http://host.docker.internal:9502;', $this->read('nginx/generated/domains.conf'));
-        self::assertSame("address=/shop.test/127.0.0.1\n", $this->read('dns/generated/domains.conf'));
+        self::assertSame("address=/test/127.0.0.1\n", $this->read('dns/generated/domains.conf'), 'one wildcard, whatever the registry holds');
 
         // And once more: the config holds it already, so nothing is written and nothing restarts.
         $inode = fileinode($this->tmp . '/router/nginx/generated/domains.conf');
