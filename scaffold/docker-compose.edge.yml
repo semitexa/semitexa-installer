@@ -10,7 +10,9 @@
 #   EDGE_ISSUER      letsencrypt | letsencrypt-http01 | internal
 #   EDGE_TRUST       none | cloudflare
 #   EDGE_ACME_CA     an ACME directory, e.g. Let's Encrypt staging for a rehearsal
-#   EDGE_BIND        the host address the ports bind to (0.0.0.0)
+#   EDGE_BIND        the host address the ports bind to (every one)
+#   EDGE_TRUSTED_PROXIES   the app's TRUSTED_PROXIES while the edge runs (the
+#                    edge's address); add the old proxy's for a staged start
 #   EDGE_HTTP_PORT, EDGE_HTTPS_PORT   host ports (80, 443): other ones for a
 #                    staged start while another server still holds 80 and 443
 #   EDGE_SUBNET, EDGE_DYNAMIC_RANGE, EDGE_ADDRESS   the edge network, the part
@@ -24,32 +26,36 @@ services:
     image: caddy:2.10.2-alpine
     restart: unless-stopped
     ports:
-      - "${EDGE_BIND:-0.0.0.0}:${EDGE_HTTP_PORT:-80}:80"
-      - "${EDGE_BIND:-0.0.0.0}:${EDGE_HTTPS_PORT:-443}:443"
+      # Every address, IPv4 and IPv6, unless EDGE_BIND names one.
+      - "${EDGE_BIND:-}${EDGE_BIND:+:}${EDGE_HTTP_PORT:-80}:80"
+      - "${EDGE_BIND:-}${EDGE_BIND:+:}${EDGE_HTTPS_PORT:-443}:443"
     environment:
       EDGE_DOMAINS: ${EDGE_DOMAINS:-}
       EDGE_ISSUER: ${EDGE_ISSUER:-letsencrypt}
       EDGE_TRUST: ${EDGE_TRUST:-none}
       EDGE_ACME_CA: ${EDGE_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
       SWOOLE_PORT: ${SWOOLE_PORT:-8080}
+      TENANCY_HEADER_NAME: ${TENANCY_HEADER_NAME:-X-Tenant-ID}
     volumes:
       - ./docker/edge:/etc/caddy:ro
       # Certificates and ACME accounts: kept across restarts and recreates, or
       # every start asks Let's Encrypt again and runs into its limits.
       - edge_data:/data
       - edge_config:/config
+    # No depends_on: recreating the app would restart the edge with it and drop
+    # every open connection. Until the app answers, the edge answers 502.
     networks:
       edge:
         ipv4_address: ${EDGE_ADDRESS:-10.254.253.2}
-    depends_on:
-      - app
 
   app:
     environment:
       # The edge is the app's only peer: the one address whose X-Forwarded-For
       # it believes. A subnet would include the gateway, which traffic to a
       # published port arrives from.
-      TRUSTED_PROXIES: ${EDGE_ADDRESS:-10.254.253.2}
+      # EDGE_TRUSTED_PROXIES widens it while another proxy still serves too: a
+      # staged start behind the old one, which must stay trusted until the swap.
+      TRUSTED_PROXIES: ${EDGE_TRUSTED_PROXIES:-${EDGE_ADDRESS:-10.254.253.2}}
     networks:
       - default
       - edge

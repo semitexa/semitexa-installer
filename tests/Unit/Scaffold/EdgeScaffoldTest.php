@@ -54,7 +54,8 @@ final class EdgeScaffoldTest extends TestCase
         $edge = (string) file_get_contents($this->root . '/docker-compose.edge.yml');
 
         self::assertSame(1, preg_match('/ipv4_address: \$\{EDGE_ADDRESS:-([0-9.]+)\}/', $edge, $address));
-        self::assertSame(1, preg_match('/TRUSTED_PROXIES: \$\{EDGE_ADDRESS:-([0-9.]+)\}/', $edge, $trusted), 'the overlay sets the app\'s TRUSTED_PROXIES itself');
+        // EDGE_TRUSTED_PROXIES widens it for a staged start, while the old proxy still serves (Fable on installer#144).
+        self::assertSame(1, preg_match('/TRUSTED_PROXIES: \$\{EDGE_TRUSTED_PROXIES:-\$\{EDGE_ADDRESS:-([0-9.]+)\}\}/', $edge, $trusted), 'the overlay sets the app\'s TRUSTED_PROXIES itself');
         self::assertSame($address[1], $trusted[1]);
         self::assertSame(1, preg_match('/subnet: \$\{EDGE_SUBNET:-([0-9.]+\/\d+)\}/', $edge, $subnet));
         self::assertSame(1, preg_match('/ip_range: \$\{EDGE_DYNAMIC_RANGE:-([0-9.]+\/\d+)\}/', $edge, $range));
@@ -78,6 +79,11 @@ final class EdgeScaffoldTest extends TestCase
 
         // Caddy appends its own peer otherwise: behind Cloudflare, Cloudflare.
         self::assertMatchesRegularExpression('/^\s*header_up X-Forwarded-For \{client_ip\}$/m', $caddyfile);
+        self::assertMatchesRegularExpression('/^\s*header_up X-Forwarded-Host \{host\}$/m', $caddyfile, 'the host the request came to, not one a trusted peer passed on');
+        // The app believes these from its trusted proxy, the edge: from the
+        // internet a client would choose its tenant (Fable on installer#144).
+        self::assertMatchesRegularExpression('/^\s*request_header -\{\$TENANCY_HEADER_NAME:X-Tenant-ID\}$/m', $caddyfile);
+        self::assertMatchesRegularExpression('/^\s*request_header -X-Environment$/m', $caddyfile);
         self::assertSame(1, preg_match('/^client_ip_headers (.+)$/m', $cloudflare, $headers));
         self::assertSame('CF-Connecting-IP', trim($headers[1]), 'X-Forwarded-For is read leftmost, which the client writes');
         self::assertSame(1, preg_match('/^trusted_proxies static (.+)$/m', $cloudflare, $ranges));
@@ -101,6 +107,23 @@ final class EdgeScaffoldTest extends TestCase
     }
 
     #[Test]
+    public function every_site_that_reaches_the_app_gets_the_same_rules(): void
+    {
+        $caddyfile = (string) file_get_contents($this->root . '/docker/edge/Caddyfile');
+
+        // A project's own site block in sites/*.caddy skipped every rule while
+        // they sat inside the EDGE_DOMAINS block (Fable on installer#144).
+        self::assertSame(1, preg_match('/^\(semitexa_app\) \{\n(.*?)\n\}$/ms', $caddyfile, $snippet));
+        foreach (['respond @devtools 404', 'max_size 32MB', 'request_header -X-Environment', 'reverse_proxy app:'] as $rule) {
+            self::assertStringContainsString($rule, $snippet[1]);
+        }
+        self::assertSame(1, preg_match('/^\{\$EDGE_DOMAINS\} \{\n(.*?)\n\}$/ms', $caddyfile, $site));
+        self::assertMatchesRegularExpression('/^\s*import semitexa_app$/m', $site[1]);
+        self::assertStringNotContainsString('reverse_proxy', $site[1], 'the site proxies through the snippet only');
+        self::assertStringContainsString('import semitexa_app', (string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'));
+    }
+
+    #[Test]
     public function the_edge_is_one_pinned_image_and_an_installer_file(): void
     {
         $edge = (string) file_get_contents($this->root . '/docker-compose.edge.yml');
@@ -108,6 +131,9 @@ final class EdgeScaffoldTest extends TestCase
 
         self::assertMatchesRegularExpression('/^    image: caddy:\d+\.\d+\.\d+-alpine$/m', $edge, 'an exact version: a moving tag changes the edge under a running site');
         self::assertStringNotContainsString('profiles:', $edge, 'no compose profiles in the scaffold');
+        self::assertSame(1, preg_match('/\n  edge:\n((?:    .*\n|\n)*)/', $edge, $service));
+        self::assertStringContainsString('image: caddy:', $service[1]);
+        self::assertDoesNotMatchRegularExpression('/^\s+depends_on:/m', $service[1], 'recreating the app must not restart the edge and drop every connection');
         self::assertMatchesRegularExpression('/^\s+docker-compose\.edge\.yml \\\\$/m', $compose, 'setup keeps a project\'s own copy, as with the other overlays');
         foreach (['issuer/letsencrypt.caddy', 'issuer/letsencrypt-http01.caddy', 'issuer/internal.caddy', 'trust/none.caddy', 'trust/cloudflare.caddy'] as $file) {
             self::assertFileExists($this->root . '/docker/edge/' . $file, 'EDGE_ISSUER and EDGE_TRUST name files that exist');

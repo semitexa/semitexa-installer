@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-03T06:16:48+00:00",
+    "generated_at": "2026-12-03T06:27:49+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -500,8 +500,10 @@
         },
         {
             "path": "docker-compose.edge.yml",
-            "current_sha256": "2b8e83c537f3ef06b061f99c80c0d029cf07c5e1e3ddb3f0969c89749ed4069a",
-            "previous_sha256": [],
+            "current_sha256": "23c77b37b250a2a1e50eb3d6278bd62f8fcda07e821c97ca41e9fba3b4ee3697",
+            "previous_sha256": [
+                "2b8e83c537f3ef06b061f99c80c0d029cf07c5e1e3ddb3f0969c89749ed4069a"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": true,
@@ -647,8 +649,10 @@
         },
         {
             "path": "docker/edge/Caddyfile",
-            "current_sha256": "5cbb62de9f18f11bbdf4626cca858251a84a8292cb51041d7bc0ad50b88a3595",
-            "previous_sha256": [],
+            "current_sha256": "210cadc5125f9642dd43ee3a1dd3e7f53c7453b7663a21a2b2d5dcc898bb8a46",
+            "previous_sha256": [
+                "5cbb62de9f18f11bbdf4626cca858251a84a8292cb51041d7bc0ad50b88a3595"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": true,
@@ -687,8 +691,10 @@
         },
         {
             "path": "docker/edge/routes/README.caddy",
-            "current_sha256": "1222d0ef7f9e859d7c645e22cbd4d61df93b16856b309a35211f79f613712c22",
-            "previous_sha256": [],
+            "current_sha256": "dcc249922151d08c401f4551537b2133d75c0f53de762693cf4c23404ef01f85",
+            "previous_sha256": [
+                "1222d0ef7f9e859d7c645e22cbd4d61df93b16856b309a35211f79f613712c22"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": false,
@@ -697,8 +703,10 @@
         },
         {
             "path": "docker/edge/sites/README.caddy",
-            "current_sha256": "079aef06a2900c8a600df2f9c1e091ff64e811898503d6647d13789ac91d28d5",
-            "previous_sha256": [],
+            "current_sha256": "62a5e5a5a7472f815ceb15c726bbf339d80580f41c13ec21cd8767fa01c86ee7",
+            "previous_sha256": [
+                "079aef06a2900c8a600df2f9c1e091ff64e811898503d6647d13789ac91d28d5"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": false,
