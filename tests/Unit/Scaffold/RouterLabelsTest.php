@@ -84,7 +84,8 @@ final class RouterLabelsTest extends TestCase
             . 'rc=0',
             $out,
         );
-        self::assertFileDoesNotExist($this->tmp . '/x', 'a label is data');
+        // The file the payload would make if run: `touch x.test` (CodeRabbit, installer#147).
+        self::assertFileDoesNotExist($this->tmp . '/x.test', 'a label is data');
     }
 
     #[Test]
