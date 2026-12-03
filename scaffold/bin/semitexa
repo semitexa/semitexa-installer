@@ -285,6 +285,15 @@ compose_args() {
         _args="$_args -f docker-compose.worker.yml"; _has_overlay=1
     fi
 
+    # The edge (Caddy: TLS, the client's real IP, dev tools kept off the
+    # internet) for a project served on the internet: EDGE_DOMAINS names its
+    # domains. A dev machine never sets it. Before the override, so a
+    # project's docker-compose.override.yml can change the edge too (its image
+    # from a mirror, say).
+    if [ -f "$PROJECT_ROOT/docker-compose.edge.yml" ] && [ -n "$(env_val EDGE_DOMAINS "")" ]; then
+        _args="$_args -f docker-compose.edge.yml"; _has_overlay=1
+    fi
+
     # Per-operator override — standard Docker Compose convention.
     # Explicit -f overrides compose's auto-discovery, so we must re-include it.
     if [ -f "$PROJECT_ROOT/docker-compose.override.yml" ]; then
@@ -308,12 +317,6 @@ compose_args() {
     if [ -f "$PROJECT_ROOT/docker-compose.ollama.yml" ]; then
         _llm_provider="$(env_val LLM_PROVIDER "")"
         if [ "$_llm_provider" = "ollama" ]; then _args="$_args -f docker-compose.ollama.yml"; _has_overlay=1; fi
-    fi
-    # The edge (Caddy: TLS, the client's real IP, dev tools kept off the
-    # internet) for a project served on the internet: EDGE_DOMAINS names its
-    # domains. A dev machine never sets it.
-    if [ -f "$PROJECT_ROOT/docker-compose.edge.yml" ] && [ -n "$(env_val EDGE_DOMAINS "")" ]; then
-        _args="$_args -f docker-compose.edge.yml"; _has_overlay=1
     fi
     # External path-repo overlay. Loaded only when the operator has created
     # the project-root symlink `./semitexa.pl`. Mounts that path into the
@@ -384,6 +387,14 @@ run_compose() {
         # Starting it with stale ones is refused; stop, logs and the rest go on.
         if ! compose_write_worker_env && [ "${1:-}" = up ]; then
             exit 1
+        fi
+        # An edge left from a start when EDGE_DOMAINS was set would keep 80 and
+        # 443 open after it is taken out: `up` without the overlay does not
+        # know the service any more. Only the edge is removed; --remove-orphans
+        # would take the project's other orphans with it (review, installer#144).
+        if [ "${1:-}" = up ] && [ -f "$PROJECT_ROOT/docker-compose.edge.yml" ] && [ -z "$(env_val EDGE_DOMAINS "")" ]; then
+            # shellcheck disable=SC2046
+            $_compose $(compose_all_args) rm --stop --force edge >/dev/null 2>&1 || true
         fi
         if [ -n "$_overlays" ]; then
             # shellcheck disable=SC2086

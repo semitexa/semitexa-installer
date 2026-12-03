@@ -18,10 +18,12 @@
 	}
 }
 
-# What every site that reaches the app gets. A project's own site block in
-# sites/*.caddy that proxies to the app imports it too (`import semitexa_app`),
-# or it would skip every rule here.
-(semitexa_app) {
+# What every site that reaches the app gets, in this order: the guard, then the
+# project's own rules for that site, then the app. Caddy sorts the directives of
+# a site by kind, not by where they are written, so a project's file_server in
+# routes/ ran after reverse_proxy, which answers everything, and never at all;
+# inside `route` they run as written (review, installer#144).
+(semitexa_guard) {
 	# Development tools stay off the internet. The app refuses them to a caller
 	# that is not this machine too; this keeps them from being reached at all.
 	# Every public framework route starts /__semitexa (the KISS and HUG doors,
@@ -42,7 +44,9 @@
 	# internet a client would choose them; only the edge may set them.
 	request_header -{$TENANCY_HEADER_NAME:X-Tenant-ID}
 	request_header -X-Environment
+}
 
+(semitexa_proxy) {
 	reverse_proxy app:{$SWOOLE_PORT:8080} {
 		# The client as the edge resolved it: Caddy otherwise appends its own
 		# peer, which behind Cloudflare is Cloudflare, and the app trusts only
@@ -56,9 +60,21 @@
 	}
 }
 
+# For a project's own site block in sites/*.caddy that serves the app:
+# `import semitexa_app`, or the block skips every rule above.
+(semitexa_app) {
+	route {
+		import semitexa_guard
+		import semitexa_proxy
+	}
+}
+
 {$EDGE_DOMAINS} {
-	import routes/*.caddy
-	import semitexa_app
+	route {
+		import semitexa_guard
+		import routes/*.caddy
+		import semitexa_proxy
+	}
 }
 
 import sites/*.caddy

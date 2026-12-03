@@ -46,6 +46,23 @@ final class EdgeScaffoldTest extends TestCase
         self::assertSame('', $this->shell('compose_args', []), 'a dev machine starts as before');
         self::assertSame('', $this->shell('compose_args', ['EDGE_DOMAINS' => '']));
         self::assertSame('-f docker-compose.yml -f docker-compose.edge.yml', $this->shell('compose_all_args', []), 'stop and cleanup take the edge down whatever .env says now');
+
+        // Before the operator's override, so it can change the edge too (review, installer#144).
+        touch($this->tmp . '/docker-compose.override.yml');
+        self::assertSame('-f docker-compose.yml -f docker-compose.edge.yml -f docker-compose.override.yml', $this->shell('compose_args', ['EDGE_DOMAINS' => 'example.com']));
+    }
+
+    #[Test]
+    public function a_start_without_edge_domains_takes_a_leftover_edge_down(): void
+    {
+        $script = (string) file_get_contents($this->root . '/bin/semitexa');
+        self::assertSame(1, preg_match('/^run_compose\(\) \{\n.*?^\}$/ms', $script, $m));
+
+        // `up` without the overlay no longer knows the edge, so one left from
+        // a start with EDGE_DOMAINS kept 80 and 443 open (review, installer#144).
+        // Only the edge: --remove-orphans would take the project's other orphans.
+        self::assertMatchesRegularExpression('/\[ "\$\{1:-\}" = up \] && \[ -f "\$PROJECT_ROOT\/docker-compose\.edge\.yml" \] && \[ -z "\$\(env_val EDGE_DOMAINS ""\)" \]; then\n.*\$\(compose_all_args\) rm --stop --force edge /s', $m[0]);
+        self::assertDoesNotMatchRegularExpression('/^\s*\$_compose .*--remove-orphans/m', $m[0]);
     }
 
     #[Test]
@@ -88,9 +105,20 @@ final class EdgeScaffoldTest extends TestCase
         self::assertSame('CF-Connecting-IP', trim($headers[1]), 'X-Forwarded-For is read leftmost, which the client writes');
         self::assertSame(1, preg_match('/^trusted_proxies static (.+)$/m', $cloudflare, $ranges));
         $ranges = preg_split('/\s+/', trim($ranges[1])) ?: [];
-        self::assertCount(22, $ranges, 'Cloudflare publishes 15 IPv4 and 7 IPv6 ranges (2026-12-03)');
-        self::assertContains('131.0.72.0/22', $ranges, 'one prod\'s hand-written list missed');
-        self::assertContains('2c0f:f248::/32', $ranges, 'the other');
+        sort($ranges);
+        // The whole list, as Cloudflare published it on 2026-12-03 (15 IPv4,
+        // 7 IPv6): a count and two members would pass with 0.0.0.0/0 among them
+        // (review, installer#144). Prod's hand-written list missed 131.0.72.0/22
+        // and 2c0f:f248::/32.
+        $published = [
+            '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+            '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+            '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+            '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+            '2a06:98c0::/29', '2c0f:f248::/32',
+        ];
+        sort($published);
+        self::assertSame($published, $ranges);
     }
 
     #[Test]
@@ -113,12 +141,23 @@ final class EdgeScaffoldTest extends TestCase
 
         // A project's own site block in sites/*.caddy skipped every rule while
         // they sat inside the EDGE_DOMAINS block (Fable on installer#144).
-        self::assertSame(1, preg_match('/^\(semitexa_app\) \{\n(.*?)\n\}$/ms', $caddyfile, $snippet));
-        foreach (['respond @devtools 404', 'max_size 32MB', 'request_header -X-Environment', 'reverse_proxy app:'] as $rule) {
-            self::assertStringContainsString($rule, $snippet[1]);
+        $snippet = static function (string $name) use ($caddyfile): string {
+            self::assertSame(1, preg_match('/^\(' . $name . '\) \{\n(.*?)\n\}$/ms', $caddyfile, $m), "snippet {$name}");
+
+            return $m[1];
+        };
+        foreach (['respond @devtools 404', 'max_size 32MB', 'request_header -X-Environment'] as $rule) {
+            self::assertStringContainsString($rule, $snippet('semitexa_guard'));
         }
+        self::assertStringContainsString('reverse_proxy app:', $snippet('semitexa_proxy'));
+        // Caddy sorts a site's directives by kind, so a project's file_server
+        // in routes/ ran after reverse_proxy and never answered (review,
+        // installer#144); inside `route` they run as written: guard, the
+        // project's rules, then the app.
+        $ordered = '/^\troute \{\n\t\timport semitexa_guard\n%s\t\timport semitexa_proxy\n\t\}$/m';
+        self::assertMatchesRegularExpression(sprintf($ordered, ''), $snippet('semitexa_app'));
         self::assertSame(1, preg_match('/^\{\$EDGE_DOMAINS\} \{\n(.*?)\n\}$/ms', $caddyfile, $site));
-        self::assertMatchesRegularExpression('/^\s*import semitexa_app$/m', $site[1]);
+        self::assertMatchesRegularExpression(sprintf($ordered, '\t\timport routes\/\*\.caddy\n'), $site[1]);
         self::assertStringNotContainsString('reverse_proxy', $site[1], 'the site proxies through the snippet only');
         self::assertStringContainsString('import semitexa_app', (string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'));
     }
