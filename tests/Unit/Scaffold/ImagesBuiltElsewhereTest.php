@@ -63,6 +63,35 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
     }
 
     #[Test]
+    public function an_unreachable_registry_is_no_refusal_while_every_image_is_loaded(): void
+    {
+        $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['proj-app', 'mysql:8.4'], pullFails: true);
+
+        self::assertSame(0, $run['status'], $run['stderr']);
+        self::assertStringContainsString('Pulling the images failed', $run['stderr']);
+        self::assertSame("pull --quiet --ignore-buildable\nconfig --images", $run['compose']);
+    }
+
+    #[Test]
+    public function images_compose_cannot_list_refuse_rather_than_pass_unchecked(): void
+    {
+        $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['proj-app', 'mysql:8.4'], configFails: true);
+
+        self::assertSame(1, $run['status']);
+        self::assertStringContainsString('could not be listed', $run['stderr']);
+    }
+
+    #[Test]
+    public function an_empty_image_list_refuses_too(): void
+    {
+        // A stack always has images: an empty list means nothing was read.
+        $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['proj-app', 'mysql:8.4'], configEmpty: true);
+
+        self::assertSame(1, $run['status']);
+        self::assertStringContainsString('could not be listed', $run['stderr']);
+    }
+
+    #[Test]
     public function every_restart_path_stops_on_that_refusal_and_start_never_builds_when_off(): void
     {
         $script = $this->script();
@@ -74,14 +103,19 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         self::assertStringContainsString('prebuilt_images_ready ||', $start[0]);
         self::assertStringContainsString('run_compose up -d "$_ssu_build"', $start[0]);
         self::assertSame(1, preg_match('/^project_ownership_reclaim\(\) \{\n.*?^\}$/ms', $script, $reclaim));
-        self::assertStringContainsString('if ! images_built_here; then :; elif ! _reclaim_build="$(run_compose build app', $reclaim[0]);
+        // `run` builds a missing image by itself: off, the handover checks the
+        // app image first and waits without it, before any run_compose run.
+        self::assertSame(1, preg_match('/if ! images_built_here; then\n(.*?)\n\s*elif ! _reclaim_build="\$\(run_compose build app/s', $reclaim[0], $off));
+        self::assertStringContainsString('images_not_loaded app', $off[1]);
+        self::assertStringContainsString('exit 0', $off[1]);
+        self::assertStringNotContainsString('run_compose run', $off[1]);
     }
 
     /**
      * @param list<string> $loaded images `docker image inspect` finds
      * @return array{status: int, compose: string, stderr: string}
      */
-    private function runShell(string $call, string $build, array $loaded): array
+    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false): array
     {
         $log = $this->tmp . '/compose.log';
         @unlink($log);
@@ -89,12 +123,12 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         chmod($this->tmp . '/docker', 0755);
         $script = $this->script();
         $functions = '';
-        foreach (['images_built_here', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
+        foreach (['images_built_here', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
             $functions .= $m[0] . "\n";
         }
         $sh = "env_val() { case \$1 in SEMITEXA_IMAGE_BUILD) printf %s " . escapeshellarg($build) . " ;; *) printf %s \"\${2:-}\" ;; esac; }\n"
-            . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$1\" in config) printf 'proj-app\\nmysql:8.4\\n' ;; esac; return 0; }\n"
+            . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$1\" in config) " . ($configFails ? 'return 1' : ($configEmpty ? ':' : "printf 'proj-app\\nmysql:8.4\\n'")) . " ;; pull) " . ($pullFails ? 'return 1' : 'return 0') . " ;; esac; return 0; }\n"
             . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\" >&2; }\nwarn() { echo \"\$*\" >&2; }\n"
             . $functions . $call;
         $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);

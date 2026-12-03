@@ -3010,7 +3010,15 @@ project_ownership_reclaim() {
     # line, which names the wrong cause. In a subshell: run_compose assigns
     # _compose/_overlays, and a caller (test:run, between choosing the test
     # overlay and using it) keeps its own.
-    ( if ! images_built_here; then :; elif ! _reclaim_build="$(run_compose build app 2>&1)"; then
+    # Under SEMITEXA_IMAGE_BUILD=off nothing is built, and `run` would build a
+    # missing image by itself (review, installer#145): without the app image
+    # loaded, the handover waits, and the start that follows refuses.
+    ( if ! images_built_here; then
+          if ! _reclaim_missing="$(images_not_loaded app)" || [ -n "$_reclaim_missing" ]; then
+              warn "SEMITEXA_IMAGE_BUILD=off and the app image is not on this host: the ownership handover waits for it."
+              exit 0
+          fi
+      elif ! _reclaim_build="$(run_compose build app 2>&1)"; then
           warn "Could not build the app image for the ownership handover; trying the existing one:"
           printf '%s\n' "$_reclaim_build" | tail -n 5 >&2
       fi
@@ -3571,17 +3579,32 @@ images_built_here() {
     return 0
 }
 
+# The images of the given services (every one when none is named) that are
+# not on this host, one per line. Returns 1 when compose cannot list them.
+images_not_loaded() {
+    _inl_list="$(run_compose config --images "$@")" || return 1
+    [ -n "$_inl_list" ] || return 1
+    for _inl_image in $_inl_list; do
+        docker image inspect "$_inl_image" >/dev/null 2>&1 || printf '%s\n' "$_inl_image"
+    done
+    return 0
+}
+
 # Under SEMITEXA_IMAGE_BUILD=off, before anything is stopped: the images that
 # can be pulled are pulled, and an image this stack builds that is not loaded
 # refuses the start, so a restart never takes the site down to find it missing.
+# A registry that cannot be reached is no refusal while every image is loaded;
+# a list compose cannot give is one, or nothing would be checked (review,
+# installer#145).
 prebuilt_images_ready() {
-    run_compose pull --quiet --ignore-buildable "$@" || return 1
-    _pir_missing=""
-    for _pir_image in $(run_compose config --images "$@"); do
-        docker image inspect "$_pir_image" >/dev/null 2>&1 || _pir_missing="$_pir_missing $_pir_image"
-    done
+    run_compose pull --quiet --ignore-buildable "$@" \
+        || warn "Pulling the images failed; the ones already on this host are checked instead."
+    if ! _pir_missing="$(images_not_loaded "$@")"; then
+        error "SEMITEXA_IMAGE_BUILD=off and the images this stack needs could not be listed (docker compose config --images)."
+        return 1
+    fi
     [ -z "$_pir_missing" ] && return 0
-    error "SEMITEXA_IMAGE_BUILD=off and these images are not on this host:$_pir_missing"
+    error "SEMITEXA_IMAGE_BUILD=off and these images are not on this host: $(printf '%s ' $_pir_missing)"
     info "Build them where building is allowed and load them here: docker save <image> | ssh <host> docker load"
     return 1
 }
