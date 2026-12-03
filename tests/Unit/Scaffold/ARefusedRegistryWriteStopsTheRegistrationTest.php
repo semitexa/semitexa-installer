@@ -118,11 +118,12 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
             . '( set -e; router_generate_nginx_config; router_generate_dns_config; echo rendered )');
 
         self::assertSame($root ? ['rendered'] : ['WARN Left out of the local router: a.test.env cannot be read.', 'rendered'], $out);
-        // The exact set each renderer wrote (review, ultimate#166).
+        // The exact set nginx wrote (review, ultimate#166).
         $domains = $root ? ['a.test', 'shop.test'] : ['shop.test'];
         preg_match_all('/server_name (\S+);/', (string) file_get_contents($this->tmp . '/domains.conf'), $nginx);
         self::assertSame($domains, $nginx[1]);
-        self::assertSame(implode('', array_map(static fn (string $d): string => "address=/{$d}/127.0.0.1\n", $domains)), file_get_contents($this->tmp . '/dns.conf'));
+        // DNS reads no entry: one wildcard for every .test name (tk-router-wildcard-test-dns).
+        self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'));
     }
 
     /** Review, ultimate#165: a quoted root with a comment after it kept the quotes and the comment, and the app was never found by its path. */

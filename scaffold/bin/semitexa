@@ -2110,11 +2110,12 @@ router_install_rendered_all() {
 
 router_generate_dns_config() {
     router_ensure_dirs
-    _saved_project_root="$PROJECT_ROOT"
-    # As in router_generate_nginx_config: each entry sets COMPOSE_PROJECT_NAME
-    # to its own project's, and router_compose after the render runs with
-    # whatever is left (review, installer#111).
-    _saved_cpn_set="${COMPOSE_PROJECT_NAME+x}" _saved_cpn="${COMPOSE_PROJECT_NAME:-}"
+    # One wildcard answers every .test name with the loopback (tk-router-wildcard-test-dns):
+    # the router validates nothing but .test domains (router_validate_domain), so a
+    # per-domain line added nothing, and the DNS side no longer reads the registry
+    # or changes when a domain is registered. An unregistered x.test reaches the
+    # router, which says the domain is not registered, instead of NXDOMAIN. An older
+    # scaffold that renders per-domain lines here still resolves what it registered.
     # Beside each file first, as router_generate_nginx_config does.
     _rd_conf="$ROUTER_DNSMASQ_CONF.new.$$" _rd_domains="$ROUTER_DNS_DOMAINS.new.$$" _rd_ok=1
     cat 2>/dev/null > "$_rd_conf" <<'EOF' || _rd_ok=0
@@ -2125,19 +2126,7 @@ log-queries
 conf-file=/etc/dnsmasq.d/domains.conf
 EOF
 
-    { printf '' > "$_rd_domains"; } 2>/dev/null || _rd_ok=0
-    for _entry in "$ROUTER_REGISTRY_DIR"/*.env; do
-        [ -f "$_entry" ] || continue
-        DOMAIN='' MODE='' UPSTREAM_HOST='' UPSTREAM_PORT=''
-        registry_entry_load "$_entry" || continue
-        [ -n "$DOMAIN" ] || continue
-        [ -n "$UPSTREAM_PORT" ] || continue
-        # Only a route nginx takes (router_generate_nginx_config).
-        router_route_admit || continue
-        { printf 'address=/%s/127.0.0.1\n' "$DOMAIN" >> "$_rd_domains"; } 2>/dev/null || _rd_ok=0
-    done
-    PROJECT_ROOT="$_saved_project_root"
-    if [ -n "$_saved_cpn_set" ]; then COMPOSE_PROJECT_NAME="$_saved_cpn"; else unset COMPOSE_PROJECT_NAME; fi
+    { printf 'address=/test/127.0.0.1\n' > "$_rd_domains"; } 2>/dev/null || _rd_ok=0
     _rd_st=1
     if [ "$_rd_ok" -eq 1 ]; then
         _rd_st=0
@@ -2146,7 +2135,7 @@ EOF
     [ "$_rd_st" -ne 0 ] || return 0
     rm -f "$_rd_conf" "$_rd_domains" 2>/dev/null || :
     [ "$_rd_st" -ne 2 ] || return 1
-    warn "Could not write the shared router's DNS config in $ROUTER_DNS_DIR: the router keeps the config it had, without what was registered or removed since. Free space there or make it writable, then run this again."
+    warn "Could not write the shared router's DNS config in $ROUTER_DNS_DIR: the router keeps the config it had. Free space there or make it writable, then run this again."
     return 1
 }
 
