@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-03T20:36:39+00:00",
+    "generated_at": "2026-12-03T21:17:19+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -309,8 +309,9 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "33c4645520340f36c5d1e298e978cf83fc7e3fb39519765294a79476a001af4e",
+            "current_sha256": "b6135effd2e5d74f4e94d8db5da03a25f0739f494b7f91c1ae689aa120f05893",
             "previous_sha256": [
+                "33c4645520340f36c5d1e298e978cf83fc7e3fb39519765294a79476a001af4e",
                 "63c125c46c1b212f90f92d25cecf54383c4360d320adbba0d5ea83f07725ec03",
                 "8916abc698e7475e0a5d4d49d1f00e62b66d751c631c5881aab22fd96550b3b4",
                 "541f1d15eafb5306550eb4d42360ec135d20b565b0647be96a88c5950a0e65ba",
@@ -574,6 +575,16 @@
             "auto_update": true,
             "preserve_executable": false,
             "notes": ""
+        },
+        {
+            "path": "docker-compose.router.yml",
+            "current_sha256": "d1fe24cb508040f060ac35269770210bb42a0b8343cc19b1eb30de60269809bf",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "The local router's labels on the app: its .test domains and port, filled by bin/semitexa on every compose call. Names only the app, which every project runs."
         },
         {
             "path": "docker-compose.test.yml",

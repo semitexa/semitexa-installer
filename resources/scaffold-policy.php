@@ -158,6 +158,13 @@ return [
         'preserve_executable' => false,
         'notes' => '',
     ],
+    'docker-compose.router.yml' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'The local router\'s labels on the app: its .test domains and port, filled by bin/semitexa on every compose call. Names only the app, which every project runs.',
+    ],
     'docker-compose.edge.yml' => [
         'category' => 'infrastructure',
         'critical' => false,
