@@ -194,6 +194,12 @@ env_export_compose_context() {
 
     [ -z "$_caller_uid" ] || SEMITEXA_UID="$_caller_uid"
     [ -z "$_caller_gid" ] || SEMITEXA_GID="$_caller_gid"
+
+    # docker-compose.router.yml's label: the .test domains server:start
+    # registers, comma-separated. Set here, after .env, so neither .env nor the
+    # caller can make the label say something the CLI did not collect.
+    SEMITEXA_ROUTER_DOMAINS="$(router_collect_project_domains 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+    export SEMITEXA_ROUTER_DOMAINS
     if [ -z "${SEMITEXA_UID:-}" ] || [ -z "${SEMITEXA_GID:-}" ]; then
         if docker_is_rootless; then
             _default_uid=0; _default_gid=0
@@ -273,6 +279,12 @@ compose_args() {
     _args="-f docker-compose.yml"
     _has_overlay=0
 
+    # The local router's labels on the app (docker-compose.router.yml): on
+    # every call, so no up drops them. Before the override, which may add more.
+    if [ -f "$PROJECT_ROOT/docker-compose.router.yml" ]; then
+        _args="$_args -f docker-compose.router.yml"; _has_overlay=1
+    fi
+
     # The queue worker, in a container of its own: something is queued exactly
     # when EVENTS_ASYNC=1, whatever the transport (NATS or the database).
     # Before the override, so a project's docker-compose.override.yml can
@@ -338,7 +350,7 @@ compose_args() {
 # Returns ALL compose files regardless of .env settings (for stop/cleanup).
 compose_all_args() {
     _args="-f docker-compose.yml"
-    for _overlay in docker-compose.worker.yml docker-compose.override.yml docker-compose.nats.yml docker-compose.mysql.yml docker-compose.redis.yml docker-compose.ollama.yml docker-compose.edge.yml; do
+    for _overlay in docker-compose.router.yml docker-compose.worker.yml docker-compose.override.yml docker-compose.nats.yml docker-compose.mysql.yml docker-compose.redis.yml docker-compose.ollama.yml docker-compose.edge.yml; do
         [ -f "$PROJECT_ROOT/$_overlay" ] && _args="$_args -f $_overlay"
     done
     echo "$_args"
@@ -2595,6 +2607,51 @@ cmd_local_router_restart() {
     printf "\n"
 }
 
+# What the running app containers' labels (docker-compose.router.yml) say,
+# against the registry the router serves from. Says where they differ; changes
+# nothing and fails nothing, while the router still reads the registry
+# (ep-local-router-on-caddy). Only .test names are compared, as only those are
+# routed.
+router_label_parity() {
+    if ! _rlp_raw="$(docker ps --filter label=semitexa.router.domains --format '{{.Label "semitexa.router.domains"}}' 2>/dev/null)"; then
+        info "Labels not compared with the registry: docker ps did not answer."
+        return 0
+    fi
+    _rlp_labels="$(printf '%s\n' "$_rlp_raw" | tr ',' '\n' | while IFS= read -r _rlp_d; do
+        _rlp_d="$(printf '%s' "$_rlp_d" | tr '[:upper:]' '[:lower:]')"
+        router_validate_domain "$_rlp_d" && printf '%s\n' "$_rlp_d"
+    done | sort -u)"
+    # In a subshell: registry_entry_load sets PROJECT_ROOT and COMPOSE_PROJECT_NAME.
+    _rlp_registry="$(for _rlp_e in "$ROUTER_REGISTRY_DIR"/*.env; do
+        [ -f "$_rlp_e" ] || continue
+        DOMAIN=''
+        registry_entry_load "$_rlp_e" || continue
+        router_validate_domain "$DOMAIN" && printf '%s\n' "$DOMAIN"
+    done | sort -u)"
+    _rlp_only_labels='' _rlp_only_registry='' _rlp_both=0
+    for _rlp_d in $_rlp_labels; do
+        case "
+$_rlp_registry
+" in *"
+$_rlp_d
+"*) _rlp_both=$((_rlp_both + 1)) ;; *) _rlp_only_labels="$_rlp_only_labels $_rlp_d" ;; esac
+    done
+    for _rlp_d in $_rlp_registry; do
+        case "
+$_rlp_labels
+" in *"
+$_rlp_d
+"*) ;; *) _rlp_only_registry="$_rlp_only_registry $_rlp_d" ;; esac
+    done
+    if [ -z "$_rlp_only_labels$_rlp_only_registry" ]; then
+        success "Labels and registry agree: $_rlp_both domain(s)."
+        return 0
+    fi
+    [ -z "$_rlp_only_labels" ] || warn "On a running app's label, not in the registry:$_rlp_only_labels. bin/semitexa server:start in that project registers them."
+    [ -z "$_rlp_only_registry" ] || info "In the registry, on no running app's label:$_rlp_only_registry. Its project is stopped, or was started before docker-compose.router.yml."
+    return 0
+}
+
 cmd_local_router_doctor() {
     printf "\n%s%s Semitexa — Shared Local Router Doctor %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
     if [ ! -d "$ROUTER_ROOT" ]; then
@@ -2628,6 +2685,7 @@ cmd_local_router_doctor() {
             # judge (a retry gives the same answer).
             *) info "Not checked: see the warning above for what could not be judged." ;;
         esac
+        router_label_parity
     fi
 
     printf "\n"

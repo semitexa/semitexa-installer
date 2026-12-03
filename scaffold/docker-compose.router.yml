@@ -1,0 +1,19 @@
+# The local router reads a project's domains from its app container
+# (ep-local-router-on-caddy): the labels below are the project's own say.
+#
+# bin/semitexa fills both on every compose call. SEMITEXA_ROUTER_DOMAINS is
+# every .test domain the .env *DOMAIN* keys name, comma-separated: the same
+# list server:start registers. SWOOLE_PORT is the port the app listens on
+# inside its container.
+# A plain `docker compose up` sets no SEMITEXA_ROUTER_DOMAINS, and the label is
+# then empty; start the project with bin/semitexa server:start.
+#
+# Read only by `bin/semitexa local-router:doctor` for now: the router still
+# serves from its registry until it renders from these labels.
+# Loaded for every compose call when the file is here, before a project's
+# docker-compose.override.yml, which may add labels of its own.
+services:
+  app:
+    labels:
+      semitexa.router.domains: "${SEMITEXA_ROUTER_DOMAINS:-}"
+      semitexa.router.port: "${SWOOLE_PORT:-8080}"
