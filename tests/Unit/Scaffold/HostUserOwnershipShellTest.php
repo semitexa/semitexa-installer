@@ -60,6 +60,23 @@ final class HostUserOwnershipShellTest extends TestCase
         ));
     }
 
+    /** Off, the loaded app image hands the files over and no registry is asked (review, installer#145, round 3). */
+    #[Test]
+    public function off_hands_over_from_the_loaded_image_without_asking_a_registry(): void
+    {
+        $out = $this->shell(
+            'env_val(){ case $1 in SEMITEXA_IMAGE_BUILD) printf off ;; *) printf "%s" "${2:-}" ;; esac; }; '
+            . 'service_own_image_not_loaded(){ :; }; '
+            . 'find(){ [ -f "$PROJECT_ROOT/.done" ] || echo "$PROJECT_ROOT/var/cache/x"; }; '
+            . 'run_compose(){ echo "COMPOSE $*"; : > "$PROJECT_ROOT/.done"; }; project_ownership_reclaim; echo rc=$?',
+            "SEMITEXA_UID=2000\nSEMITEXA_GID=2001",
+        );
+
+        self::assertStringContainsString('COMPOSE run --rm --pull never --no-deps -T --user 0:0 app find /var/www/html', $out);
+        self::assertStringNotContainsString('COMPOSE build', $out);
+        self::assertStringEndsWith('rc=0', $out);
+    }
+
     #[Test]
     public function root_owned_files_go_to_the_ids_the_services_run_as(): void
     {

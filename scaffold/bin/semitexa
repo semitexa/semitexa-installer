@@ -3012,8 +3012,11 @@ project_ownership_reclaim() {
     # overlay and using it) keeps its own.
     # Under SEMITEXA_IMAGE_BUILD=off nothing is built, and `run` would build a
     # missing image by itself (review, installer#145): without the app image
-    # loaded, the handover waits, and the start that follows refuses.
-    ( if ! images_built_here; then
+    # loaded, the handover waits, and the start that follows refuses. With it
+    # loaded, the run never asks a registry (review, installer#145, round 3).
+    ( _reclaim_no_pull=""
+      if ! images_built_here; then
+          _reclaim_no_pull=1
           if ! _reclaim_missing="$(service_own_image_not_loaded app)" || [ -n "$_reclaim_missing" ]; then
               warn "SEMITEXA_IMAGE_BUILD=off and the app image is not on this host: the ownership handover waits for it."
               exit 0
@@ -3022,7 +3025,8 @@ project_ownership_reclaim() {
           warn "Could not build the app image for the ownership handover; trying the existing one:"
           printf '%s\n' "$_reclaim_build" | tail -n 5 >&2
       fi
-      run_compose run --rm --no-deps -T --user 0:0 app \
+      # shellcheck disable=SC2086 # "--pull never" is two words, or none
+      run_compose run --rm ${_reclaim_no_pull:+--pull never} --no-deps -T --user 0:0 app \
         find /var/www/html -xdev "$@" -exec chown -h "$_reclaim_uid:$_reclaim_gid" {} + ) \
         || warn "The ownership handover container failed (see above)."
 
@@ -3587,9 +3591,11 @@ images_built_here() {
 # (review, installer#145). Returns 1 when compose cannot say.
 service_image() {
     _si_yaml="$(run_compose config)" || return 1
-    # COMPOSE_COMPATIBILITY names built images <project>_<service> (review, installer#145).
-    case "${COMPOSE_COMPATIBILITY:-$(env_val COMPOSE_COMPATIBILITY "")}" in
-        1|true|TRUE|True) _si_separator=_ ;;
+    # COMPOSE_COMPATIBILITY names built images <project>_<service> (review,
+    # installer#145). run_compose exports .env over the environment, so the
+    # value compose sees is .env's, then the caller's; true as Go reads it.
+    case "$(env_val COMPOSE_COMPATIBILITY "${COMPOSE_COMPATIBILITY:-}")" in
+        1|t|T|true|TRUE|True) _si_separator=_ ;;
         *) _si_separator=- ;;
     esac
     printf '%s\n' "$_si_yaml" | awk -v svc="$1" -v sep="$_si_separator" '

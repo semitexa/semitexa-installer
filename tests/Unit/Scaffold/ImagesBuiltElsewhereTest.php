@@ -96,6 +96,17 @@ final class ImagesBuiltElsewhereTest extends TestCase
         self::assertSame('up -d --build', $on['compose']);
     }
 
+    /** run_compose exports .env over the environment: .env's value is the one compose sees. */
+    #[Test]
+    public function the_compatibility_value_in_dotenv_wins_over_the_environment(): void
+    {
+        $dotenvOn = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: [], env: ['COMPOSE_COMPATIBILITY=0'], dotenvCompatibility: 'true');
+        self::assertSame('proj_app', $dotenvOn['stdout']);
+
+        $dotenvOff = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: [], env: ['COMPOSE_COMPATIBILITY=1'], dotenvCompatibility: '0');
+        self::assertSame('proj-app', $dotenvOff['stdout']);
+    }
+
     #[Test]
     public function compatibility_mode_names_a_built_image_with_an_underscore(): void
     {
@@ -189,9 +200,10 @@ final class ImagesBuiltElsewhereTest extends TestCase
     /**
      * @param list<string> $loaded images `docker image inspect` finds
      * @param list<string> $env    NAME=value pairs the shell starts with
+     * @param ?string      $dotenvCompatibility COMPOSE_COMPATIBILITY as .env sets it
      * @return array{status: int, compose: string, stdout: string, stderr: string}
      */
-    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = '', array $env = []): array
+    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = '', array $env = [], ?string $dotenvCompatibility = null): array
     {
         $log = $this->tmp . '/compose.log';
         @unlink($log);
@@ -203,7 +215,9 @@ final class ImagesBuiltElsewhereTest extends TestCase
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
             $functions .= $m[0] . "\n";
         }
-        $sh = "env_val() { case \$1 in SEMITEXA_IMAGE_BUILD) printf %s " . escapeshellarg($build) . " ;; *) printf %s \"\${2:-}\" ;; esac; }\n"
+        $sh = "env_val() { case \$1 in SEMITEXA_IMAGE_BUILD) printf %s " . escapeshellarg($build) . " ;; "
+            . ($dotenvCompatibility !== null ? 'COMPOSE_COMPATIBILITY) printf %s ' . escapeshellarg($dotenvCompatibility) . ' ;; ' : '')
+            . "*) printf %s \"\${2:-}\" ;; esac; }\n"
             . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$*\" in\n"
             . "  config) " . ($configFails ? 'return 1' : "printf '" . "name: proj\\nservices:\\n  app:\\n    build:\\n      context: .\\n" . ($appImage !== '' ? "    image: " . $appImage . "\\n" : '') . "  setup:\\n    image: proj-setup\\nnetworks:\\n  default:\\n    name: proj_default\\nvolumes:\\n  nope:\\n    name: proj_nope\\n" . "'") . " ;;\n"
             . "  config*) " . ($configFails ? 'return 1' : ($configEmpty ? ':' : "printf 'proj-app\\nmysql:8.4\\n'")) . " ;;\n"
