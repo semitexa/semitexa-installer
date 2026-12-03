@@ -309,6 +309,12 @@ compose_args() {
         _llm_provider="$(env_val LLM_PROVIDER "")"
         if [ "$_llm_provider" = "ollama" ]; then _args="$_args -f docker-compose.ollama.yml"; _has_overlay=1; fi
     fi
+    # The edge (Caddy: TLS, the client's real IP, dev tools kept off the
+    # internet) for a project served on the internet: EDGE_DOMAINS names its
+    # domains. A dev machine never sets it.
+    if [ -f "$PROJECT_ROOT/docker-compose.edge.yml" ] && [ -n "$(env_val EDGE_DOMAINS "")" ]; then
+        _args="$_args -f docker-compose.edge.yml"; _has_overlay=1
+    fi
     # External path-repo overlay. Loaded only when the operator has created
     # the project-root symlink `./semitexa.pl`. Mounts that path into the
     # phpunit / e2e-runner / app / scheduler services so vendor symlinks for
@@ -329,7 +335,7 @@ compose_args() {
 # Returns ALL compose files regardless of .env settings (for stop/cleanup).
 compose_all_args() {
     _args="-f docker-compose.yml"
-    for _overlay in docker-compose.worker.yml docker-compose.override.yml docker-compose.nats.yml docker-compose.mysql.yml docker-compose.redis.yml docker-compose.ollama.yml; do
+    for _overlay in docker-compose.worker.yml docker-compose.override.yml docker-compose.nats.yml docker-compose.mysql.yml docker-compose.redis.yml docker-compose.ollama.yml docker-compose.edge.yml; do
         [ -f "$PROJECT_ROOT/$_overlay" ] && _args="$_args -f $_overlay"
     done
     echo "$_args"

@@ -1,0 +1,5 @@
+# Let's Encrypt only. Caddy's default falls back to ZeroSSL, which a CAA record
+# naming letsencrypt.org forbids. EDGE_ACME_CA points it at LE staging for a rehearsal.
+cert_issuer acme {
+	dir {$EDGE_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+}

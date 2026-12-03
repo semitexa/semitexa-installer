@@ -1,0 +1,7 @@
+# Let's Encrypt over HTTP-01 only: for a staged start while another server still
+# holds port 443 and answers TLS-ALPN challenges with its own certificate (each
+# failed validation counts toward Let's Encrypt's limits).
+cert_issuer acme {
+	dir {$EDGE_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	disable_tlsalpn_challenge
+}

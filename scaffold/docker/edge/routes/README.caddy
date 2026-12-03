@@ -1,0 +1,4 @@
+# A project's rules inside its site, before the app: one file per concern.
+# Example, a fixed answer:  handle /robots.txt {
+#     respond "User-agent: *" 200
+# }

@@ -1,0 +1,4 @@
+# Site blocks of the project's own, such as a www redirect:
+# www.example.com {
+#     redir https://example.com{uri} permanent
+# }

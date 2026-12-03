@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-02T23:13:11+00:00",
+    "generated_at": "2026-12-03T06:16:48+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -307,8 +307,9 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "d7544b0f8fa321ce45d58785781b660678acdaf9acabba41208d639e84b35ac6",
+            "current_sha256": "fb48809d4902e8907ac8e20ad0cdf697bbce7025000360c451eac22caa518846",
             "previous_sha256": [
+                "d7544b0f8fa321ce45d58785781b660678acdaf9acabba41208d639e84b35ac6",
                 "5f55d825239ab31a7d5ed31e20a5affbfa76eefb22bd78a94c6a0b4a2f7b0a8c",
                 "15d74941fd7b9b5d944b0ff6cbe0d4f4c4e9ba628f2f3f0ca23731838daaaafd",
                 "f4ec7529e9f76bfad3dd327f90a0a78eea60c61919bb400b6371898164ca09c7",
@@ -498,6 +499,16 @@
             "notes": "Points the e2e-runner at the E2E phase's own app container (tk-e2e-own-database). Only overrides a service docker-compose.test.yml defines; bin/semitexa test:run adds it to the file set for that run."
         },
         {
+            "path": "docker-compose.edge.yml",
+            "current_sha256": "2b8e83c537f3ef06b061f99c80c0d029cf07c5e1e3ddb3f0969c89749ed4069a",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "The edge (Caddy) for a project on the internet; loaded by bin/semitexa when .env sets EDGE_DOMAINS. Its image tag is pinned to an exact version."
+        },
+        {
             "path": "docker-compose.mysql.yml",
             "current_sha256": "fcaaef4e3a71426b481a2743d4e5f9c64847a3e54cca7ab857dc00766b7fed6d",
             "previous_sha256": [
@@ -591,8 +602,9 @@
         },
         {
             "path": "docker-compose.yml",
-            "current_sha256": "e72605d978eef9ca528001ba567e17ca6912fd2d00930b2b3982cea4095c33d7",
+            "current_sha256": "10fe02b46e212276b015514dc045b2d48d7f0e8b96b252c134ec19982ce367a5",
             "previous_sha256": [
+                "e72605d978eef9ca528001ba567e17ca6912fd2d00930b2b3982cea4095c33d7",
                 "728b6064603a662debd9127d1fc4ac34ff2e358dc86a9cbf7d0fd861fec6f0a6",
                 "84228b7046a3e8402fa12d223dc10d46b4eae03d3ba4720e7b75cb807217ccbf",
                 "138b81ffb2b0496eb2d6ef1844f9f0f183f7ce182c424a10b062253f552ede77",
@@ -632,6 +644,86 @@
             "auto_update": true,
             "preserve_executable": false,
             "notes": "Image for the e2e-runner service in docker-compose.test.yml. Its FROM tag and the pinned @playwright/test version move together."
+        },
+        {
+            "path": "docker/edge/Caddyfile",
+            "current_sha256": "5cbb62de9f18f11bbdf4626cca858251a84a8292cb51041d7bc0ad50b88a3595",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "What the edge does. A project keeps its own rules in docker/edge/routes and docker/edge/sites, never here."
+        },
+        {
+            "path": "docker/edge/issuer/internal.caddy",
+            "current_sha256": "343493df409d2ded7c8eb1ab7f2b9601dfe96e07dc0a6d850ba5fed1e7358ae1",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
+        },
+        {
+            "path": "docker/edge/issuer/letsencrypt-http01.caddy",
+            "current_sha256": "f9485b0e88fe6d6fb4bcc69ff98091bf7fc6a7239c92a4bf37104b27cb78a626",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
+        },
+        {
+            "path": "docker/edge/issuer/letsencrypt.caddy",
+            "current_sha256": "db09d270787eb96099785752e3500c2275f651d6e05f02404859efc5d8c7d10d",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
+        },
+        {
+            "path": "docker/edge/routes/README.caddy",
+            "current_sha256": "1222d0ef7f9e859d7c645e22cbd4d61df93b16856b309a35211f79f613712c22",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": false,
+            "preserve_executable": false,
+            "notes": "Says what a project puts beside it. The directory holds the files of the project."
+        },
+        {
+            "path": "docker/edge/sites/README.caddy",
+            "current_sha256": "079aef06a2900c8a600df2f9c1e091ff64e811898503d6647d13789ac91d28d5",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": false,
+            "preserve_executable": false,
+            "notes": "Says what a project puts beside it. The directory holds the files of the project."
+        },
+        {
+            "path": "docker/edge/trust/cloudflare.caddy",
+            "current_sha256": "f2119e71f57053a78254dd203f96a16c0e84a087c907ea97a66c1bb84e98a528",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "The ranges Cloudflare publishes (cloudflare.com/ips-v4, /ips-v6). Refresh it when Cloudflare changes them."
+        },
+        {
+            "path": "docker/edge/trust/none.caddy",
+            "current_sha256": "a26cd20da8ce3093cf3ed7129fb4a0cf428a5ee72c140305a298638fd133e790",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
         },
         {
             "path": "phpstan-bootstrap.php",

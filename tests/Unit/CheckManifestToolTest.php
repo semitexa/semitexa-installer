@@ -49,7 +49,7 @@ final class CheckManifestToolTest extends TestCase
 
         self::assertSame(0, $status, $output);
         // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa)
-        self::assertStringContainsString('describes scaffold/ (25 files)', $output);
+        self::assertStringContainsString('describes scaffold/ (34 files)', $output);
     }
 
     /**
