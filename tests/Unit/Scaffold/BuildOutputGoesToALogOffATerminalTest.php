@@ -36,7 +36,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
     private const INSTALL = [...self::QUIET, 'app_image_state', 'app_image_build_notice'];
     private const FIRST_BUILD = 'INFO No app image yet: the first build compiles the PHP extensions and takes several minutes, about 6 on a typical machine. Later runs reuse the image.';
 
-    private const START = [...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'];
+    private const START = [...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'compose_up_loaded', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'];
     /** The port is taken on the first start, free once the app is reconciled to another. */
     private const CONFLICT = 'PORT=9555; env_val() { printf "%s" "$PORT"; }; local_app_reconcile() { PORT=9600; }' . "\n"
         . 'run_compose() { echo " Container demo-app-1 Starting"; if [ "$PORT" = 9555 ]; then echo "Error response from daemon: Bind for 0.0.0.0:9555 failed: port is already allocated" >&2; return 1; fi; echo " Container demo-app-1 Started"; }' . "\n";
@@ -197,7 +197,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
     #[Test]
     public function server_start_off_a_terminal_prints_one_line_for_the_containers(): void
     {
-        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
+        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'compose_up_loaded', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
             . 'env_val() { printf "%s" "${2:-}"; }' . "\n"
             . 'run_compose() { echo " Image demo-app Building"; echo " Container demo-app-1 Started" >&2; echo "ran: $*"; }' . "\n"
             . 'server_start_run_with_port_conflict_fallback; printf "exit=%s\n" "$?"');
@@ -211,7 +211,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
     #[Test]
     public function server_start_off_a_terminal_still_recovers_from_a_port_conflict(): void
     {
-        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
+        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'compose_up_loaded', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
             . 'PORT=9555; env_val() { printf "%s" "$PORT"; }; local_app_reconcile() { PORT=9600; }' . "\n"
             . 'run_compose() { echo " Container demo-app-1 Starting"; if [ "$PORT" = 9555 ]; then echo "Error response from daemon: Bind for 0.0.0.0:9555 failed: port is already allocated" >&2; return 1; fi; echo " Container demo-app-1 Started"; }' . "\n"
             . 'server_start_run_with_port_conflict_fallback; printf "exit=%s\n" "$?"');
@@ -236,7 +236,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
     #[Test]
     public function server_start_off_a_terminal_keeps_the_exit_code_of_a_start_that_fails(): void
     {
-        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
+        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'compose_up_loaded', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
             . 'env_val() { printf 9555; }; run_compose() { echo "service app: pull access denied"; return 18; }' . "\n"
             // As server:start runs it.
             . '( set -e; server_start_run_with_port_conflict_fallback || exit $?; echo "went on" ); printf "exit=%s\n" "$?"');
@@ -252,7 +252,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
     #[Test]
     public function server_start_on_a_terminal_shows_the_containers_as_they_come(): void
     {
-        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
+        $out = $this->shell([...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'compose_up_loaded', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'], self::SAY
             . 'env_val() { printf 9555; }; run_compose() { echo " Container demo-app-1 Started"; echo "ran: $*"; return "${RC:-0}"; }' . "\n"
             . 'server_start_run_with_port_conflict_fallback; printf "exit=%s\n" "$?"' . "\n"
             . 'RC=18; ( set -e; server_start_run_with_port_conflict_fallback || exit $?; echo "went on" ); printf "exit=%s\n" "$?"', terminal: true);

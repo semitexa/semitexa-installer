@@ -196,7 +196,8 @@ final class WorkerRunsAsOneProcessTest extends TestCase
         $body = $m[0] ?? '';
 
         self::assertSame(1, preg_match(
-            '/run_compose up -d --no-build --force-recreate --no-deps "\$_service"\n(?:\s*#.*\n)*\s*if \[ "\$_service" = "app" \]; then\n\s*worker_reload_code\n\s*fi\n/',
+            // verify:accept-test-change the recreate goes through compose_up_loaded (SEMITEXA_IMAGE_BUILD=off, installer#145); the same call
+            '/compose_up_loaded -d --no-build --force-recreate --no-deps "\$_service"\n(?:\s*#.*\n)*\s*if \[ "\$_service" = "app" \]; then\n\s*worker_reload_code\n\s*fi\n/',
             $body,
         ), 'after the app is recreated, and only for the app');
         self::assertSame(1, substr_count($body, 'worker_reload_code'), 'a full restart recreates the worker: no HUP on top of it');

@@ -3172,7 +3172,7 @@ server_start_compose_up_shown() {
         prebuilt_images_ready || { rm -f "$_ssu_rc_file"; return 1; }
         _ssu_build=--no-build
     fi
-    ( set +e; run_compose up -d "$_ssu_build"; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
+    ( set +e; compose_up_loaded -d "$_ssu_build"; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
     _ssu_rc="$(cat "$_ssu_rc_file" 2>/dev/null || echo 1)"
     rm -f "$_ssu_rc_file"
     return "$_ssu_rc"
@@ -3580,13 +3580,19 @@ images_built_here() {
 }
 
 # The image compose runs a service from: the service's own `image:`, or the
-# name compose gives an image it builds, <project>-<service>. Read from the
+# name compose gives an image it builds, <project>-<service>
+# (<project>_<service> under COMPOSE_COMPATIBILITY). Read from the
 # canonical YAML of `config`. `config --images app` is no answer: it lists every
 # image app depends on, and with the worker overlay that is the whole stack
 # (review, installer#145). Returns 1 when compose cannot say.
 service_image() {
     _si_yaml="$(run_compose config)" || return 1
-    printf '%s\n' "$_si_yaml" | awk -v svc="$1" '
+    # COMPOSE_COMPATIBILITY names built images <project>_<service> (review, installer#145).
+    case "${COMPOSE_COMPATIBILITY:-$(env_val COMPOSE_COMPATIBILITY "")}" in
+        1|true|TRUE|True) _si_separator=_ ;;
+        *) _si_separator=- ;;
+    esac
+    printf '%s\n' "$_si_yaml" | awk -v svc="$1" -v sep="$_si_separator" '
         /^name: / { name = $2 }
         /^services:$/ { in_services = 1; next }
         in_services && /^[^ ]/ { in_services = 0 }
@@ -3595,7 +3601,7 @@ service_image() {
         END {
             gsub(/"/, "", image); gsub(/"/, "", name)
             if (!found || name == "") exit 1
-            print (image != "" ? image : name "-" svc)
+            print (image != "" ? image : name sep svc)
         }'
 }
 
@@ -3620,23 +3626,43 @@ images_not_loaded() {
     return 0
 }
 
-# Under SEMITEXA_IMAGE_BUILD=off, before anything is stopped: the images that
-# can be pulled are pulled, and an image this stack builds that is not loaded
-# refuses the start, so a restart never takes the site down to find it missing.
-# A registry that cannot be reached is no refusal while every image is loaded;
-# a list compose cannot give is one, or nothing would be checked (review,
-# installer#145).
+# Under SEMITEXA_IMAGE_BUILD=off nothing reaches this host but what was loaded
+# into it: no build, and no pull either (review, installer#145, round 3). A
+# pull that failed sent `up` back to the registry and left a stopped stack.
+# Before anything is stopped, a missing image refuses the start or restart.
+# A full start needs every image of the stack. A named restart recreates its
+# services with --no-deps, so only their own images count. A list compose
+# cannot give refuses too, or nothing would be checked.
 prebuilt_images_ready() {
-    run_compose pull --quiet --ignore-buildable "$@" \
-        || warn "Pulling the images failed; the ones already on this host are checked instead."
-    if ! _pir_missing="$(images_not_loaded "$@")"; then
+    if [ "$#" -gt 0 ]; then
+        _pir_missing=""
+        for _pir_service in "$@"; do
+            if ! _pir_one="$(service_own_image_not_loaded "$_pir_service")"; then
+                error "SEMITEXA_IMAGE_BUILD=off and the image of $_pir_service could not be read (docker compose config)."
+                return 1
+            fi
+            _pir_missing="$_pir_missing $_pir_one"
+        done
+    elif ! _pir_missing="$(images_not_loaded)"; then
         error "SEMITEXA_IMAGE_BUILD=off and the images this stack needs could not be listed (docker compose config --images)."
         return 1
     fi
-    [ -z "$_pir_missing" ] && return 0
-    error "SEMITEXA_IMAGE_BUILD=off and these images are not on this host: $(printf '%s ' $_pir_missing)"
-    info "Build them where building is allowed and load them here: docker save <image> | ssh <host> docker load"
+    # shellcheck disable=SC2086 # one word per image
+    _pir_missing="$(printf '%s ' $_pir_missing)"
+    [ -z "${_pir_missing% }" ] && return 0
+    error "SEMITEXA_IMAGE_BUILD=off and these images are not on this host: $_pir_missing"
+    info "Build or pull them where that is allowed and load them here: docker save <image> | ssh <host> docker load"
     return 1
+}
+
+# `docker compose up` that, under SEMITEXA_IMAGE_BUILD=off, takes the loaded
+# images as they are and never asks a registry.
+compose_up_loaded() {
+    if images_built_here; then
+        run_compose up "$@"
+    else
+        run_compose up --pull never "$@"
+    fi
 }
 
 # `docker compose build` for a restart: success is silent, failure is a warning
@@ -3746,7 +3772,7 @@ cmd_server_restart() {
     if [ -n "$_service" ]; then
         info "Recreating service: $_service"
         server_restart_build_or_warn "$_service" || exit 1
-        run_compose up -d --no-build --force-recreate --no-deps "$_service"
+        compose_up_loaded -d --no-build --force-recreate --no-deps "$_service"
         # The app alone was recreated: the worker still runs the code it loaded.
         if [ "$_service" = "app" ]; then
             worker_reload_code
@@ -3764,7 +3790,7 @@ cmd_server_restart() {
         router_detach_project
         # shellcheck disable=SC2086
         $_compose $_overlays down --remove-orphans
-        run_compose up -d --no-build
+        compose_up_loaded -d --no-build
     fi
     # A router still on an older nginx than this project pins is created again.
     _refresh=0

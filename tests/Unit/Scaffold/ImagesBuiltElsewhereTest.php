@@ -47,7 +47,7 @@ final class ImagesBuiltElsewhereTest extends TestCase
         $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['proj-app', 'mysql:8.4']);
 
         self::assertSame(0, $run['status'], $run['stderr']);
-        self::assertSame("pull --quiet --ignore-buildable\nconfig --images", $run['compose'], 'nothing built');
+        self::assertSame('config --images', $run['compose'], 'nothing built, nothing pulled');
     }
 
     #[Test]
@@ -56,20 +56,53 @@ final class ImagesBuiltElsewhereTest extends TestCase
         $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['mysql:8.4']);
 
         self::assertSame(1, $run['status']);
-        self::assertSame("pull --quiet --ignore-buildable
-config --images", $run['compose'], 'nothing built, nothing stopped');
+        self::assertSame('config --images', $run['compose'], 'nothing built, pulled or stopped');
         self::assertStringContainsString('not on this host: proj-app', $run['stderr']);
         self::assertStringContainsString('docker save', $run['stderr']);
     }
 
+    /**
+     * A named restart recreates its service with --no-deps: only that
+     * service's own image counts (review, installer#145, round 3).
+     */
     #[Test]
-    public function an_unreachable_registry_is_no_refusal_while_every_image_is_loaded(): void
+    public function a_named_restart_off_needs_only_that_services_own_image(): void
     {
-        $run = $this->runShell('server_restart_build_or_warn', build: 'off', loaded: ['proj-app', 'mysql:8.4'], pullFails: true);
+        $setupMissing = $this->runShell('server_restart_build_or_warn app', build: 'off', loaded: ['proj-app']);
+        self::assertSame(0, $setupMissing['status'], $setupMissing['stderr']);
+        self::assertSame('config', $setupMissing['compose'], 'nothing built or pulled');
+
+        $appMissing = $this->runShell('server_restart_build_or_warn app', build: 'off', loaded: ['proj-setup']);
+        self::assertSame(1, $appMissing['status']);
+        self::assertStringContainsString('not on this host: proj-app', $appMissing['stderr']);
+
+        $unread = $this->runShell('server_restart_build_or_warn app', build: 'off', loaded: ['proj-app'], configFails: true);
+        self::assertSame(1, $unread['status']);
+        self::assertStringContainsString('could not be read', $unread['stderr']);
+    }
+
+    /**
+     * `up --no-build` still pulls by each service's pull policy: a registry
+     * that cannot be reached would leave a stopped stack (review,
+     * installer#145, round 3).
+     */
+    #[Test]
+    public function up_off_never_asks_a_registry(): void
+    {
+        $off = $this->runShell('compose_up_loaded -d --no-build', build: 'off', loaded: []);
+        self::assertSame('up --pull never -d --no-build', $off['compose']);
+
+        $on = $this->runShell('compose_up_loaded -d --build', build: 'on', loaded: []);
+        self::assertSame('up -d --build', $on['compose']);
+    }
+
+    #[Test]
+    public function compatibility_mode_names_a_built_image_with_an_underscore(): void
+    {
+        $run = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: ['proj-app'], env: ['COMPOSE_COMPATIBILITY=1']);
 
         self::assertSame(0, $run['status'], $run['stderr']);
-        self::assertStringContainsString('Pulling the images failed', $run['stderr']);
-        self::assertSame("pull --quiet --ignore-buildable\nconfig --images", $run['compose']);
+        self::assertSame('proj_app', $run['stdout']);
     }
 
     #[Test]
@@ -138,7 +171,12 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         self::assertSame(1, preg_match('/^server_start_compose_up_shown\(\) \{\n.*?^\}$/ms', $script, $start));
         self::assertStringContainsString('_ssu_build=--no-build', $start[0]);
         self::assertStringContainsString('prebuilt_images_ready ||', $start[0]);
-        self::assertStringContainsString('run_compose up -d "$_ssu_build"', $start[0]);
+        self::assertStringContainsString('compose_up_loaded -d "$_ssu_build"', $start[0]);
+        // Every start and recreate goes through compose_up_loaded, never a bare up.
+        $outside = (string) preg_replace('/^compose_up_loaded\(\) \{\n.*?^\}$/ms', '', $script, 1, $removed);
+        self::assertSame(1, $removed);
+        self::assertSame(0, preg_match('/^\s+run_compose up /m', $outside));
+        self::assertSame(3, substr_count($script, 'compose_up_loaded -d '));
         self::assertSame(1, preg_match('/^project_ownership_reclaim\(\) \{\n.*?^\}$/ms', $script, $reclaim));
         // `run` builds a missing image by itself: off, the handover checks the
         // app image first and waits without it, before any run_compose run.
@@ -150,9 +188,10 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
 
     /**
      * @param list<string> $loaded images `docker image inspect` finds
+     * @param list<string> $env    NAME=value pairs the shell starts with
      * @return array{status: int, compose: string, stdout: string, stderr: string}
      */
-    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = ''): array
+    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = '', array $env = []): array
     {
         $log = $this->tmp . '/compose.log';
         @unlink($log);
@@ -160,7 +199,7 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         chmod($this->tmp . '/docker', 0755);
         $script = $this->script();
         $functions = '';
-        foreach (['images_built_here', 'service_image', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
+        foreach (['images_built_here', 'compose_up_loaded', 'service_image', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
             $functions .= $m[0] . "\n";
         }
@@ -172,7 +211,7 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
             . "esac; return 0; }\n"
             . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\" >&2; }\nwarn() { echo \"\$*\" >&2; }\n"
             . $functions . $call;
-        $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', ...$env, 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         self::assertIsResource($proc);
         $stdout = trim((string) stream_get_contents($pipes[1]));
         $stderr = (string) stream_get_contents($pipes[2]);
