@@ -3014,7 +3014,7 @@ project_ownership_reclaim() {
     # missing image by itself (review, installer#145): without the app image
     # loaded, the handover waits, and the start that follows refuses.
     ( if ! images_built_here; then
-          if ! _reclaim_missing="$(images_not_loaded app)" || [ -n "$_reclaim_missing" ]; then
+          if ! _reclaim_missing="$(service_own_image_not_loaded app)" || [ -n "$_reclaim_missing" ]; then
               warn "SEMITEXA_IMAGE_BUILD=off and the app image is not on this host: the ownership handover waits for it."
               exit 0
           fi
@@ -3576,6 +3576,36 @@ images_built_here() {
     case "$(env_val SEMITEXA_IMAGE_BUILD on)" in
         off|0|false|no) return 1 ;;
     esac
+    return 0
+}
+
+# The image compose runs a service from: the service's own `image:`, or the
+# name compose gives an image it builds, <project>-<service>. Read from the
+# canonical YAML of `config`. `config --images app` is no answer: it lists every
+# image app depends on, and with the worker overlay that is the whole stack
+# (review, installer#145). Returns 1 when compose cannot say.
+service_image() {
+    _si_yaml="$(run_compose config)" || return 1
+    printf '%s\n' "$_si_yaml" | awk -v svc="$1" '
+        /^name: / { name = $2 }
+        /^services:$/ { in_services = 1; next }
+        in_services && /^[^ ]/ { in_services = 0 }
+        in_services && /^  [^ ]/ { current = $1; sub(/:$/, "", current); if (current == svc) found = 1; next }
+        in_services && current == svc && /^    image: / { image = $2 }
+        END {
+            gsub(/"/, "", image); gsub(/"/, "", name)
+            if (!found || name == "") exit 1
+            print (image != "" ? image : name "-" svc)
+        }'
+}
+
+# The image a service runs from when it is not on this host, nothing when it
+# is. The handover runs app with --no-deps, so only app's own image counts.
+# Returns 1 when compose cannot say.
+service_own_image_not_loaded() {
+    _soi_image="$(service_image "$1")" || return 1
+    [ -n "$_soi_image" ] || return 1
+    docker image inspect "$_soi_image" >/dev/null 2>&1 || printf '%s\n' "$_soi_image"
     return 0
 }
 

@@ -91,6 +91,43 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         self::assertStringContainsString('could not be listed', $run['stderr']);
     }
 
+    /**
+     * `config --images app` lists every image app depends on, the whole stack
+     * with the worker overlay, and the handover runs app with --no-deps
+     * (review, installer#145): only the app's own image counts.
+     */
+    #[Test]
+    public function the_handover_waits_only_for_the_app_image_itself(): void
+    {
+        $setupMissing = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: ['proj-app']);
+        self::assertSame(0, $setupMissing['status'], $setupMissing['stderr']);
+        self::assertSame('', $setupMissing['stdout'], 'a missing setup image does not hold the handover');
+
+        $appMissing = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: ['proj-setup']);
+        self::assertSame(0, $appMissing['status'], $appMissing['stderr']);
+        self::assertSame('proj-app', $appMissing['stdout'], 'a built image is named <project>-<service>');
+    }
+
+    #[Test]
+    public function an_image_the_app_names_is_the_one_checked(): void
+    {
+        $run = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: ['proj-app'], appImage: 'registry.example/site:7');
+
+        self::assertSame(0, $run['status'], $run['stderr']);
+        self::assertSame('registry.example/site:7', $run['stdout']);
+    }
+
+    #[Test]
+    public function a_config_compose_cannot_give_or_a_service_it_lacks_is_no_answer(): void
+    {
+        $unread = $this->runShell('service_own_image_not_loaded app', build: 'off', loaded: ['proj-app'], configFails: true);
+        self::assertSame(1, $unread['status']);
+
+        // A volume of that name is no service.
+        $unknown = $this->runShell('service_own_image_not_loaded nope', build: 'off', loaded: ['proj-app']);
+        self::assertSame(1, $unknown['status']);
+    }
+
     #[Test]
     public function every_restart_path_stops_on_that_refusal_and_start_never_builds_when_off(): void
     {
@@ -106,16 +143,16 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         // `run` builds a missing image by itself: off, the handover checks the
         // app image first and waits without it, before any run_compose run.
         self::assertSame(1, preg_match('/if ! images_built_here; then\n(.*?)\n\s*elif ! _reclaim_build="\$\(run_compose build app/s', $reclaim[0], $off));
-        self::assertStringContainsString('images_not_loaded app', $off[1]);
+        self::assertStringContainsString('service_own_image_not_loaded app', $off[1]);
         self::assertStringContainsString('exit 0', $off[1]);
         self::assertStringNotContainsString('run_compose run', $off[1]);
     }
 
     /**
      * @param list<string> $loaded images `docker image inspect` finds
-     * @return array{status: int, compose: string, stderr: string}
+     * @return array{status: int, compose: string, stdout: string, stderr: string}
      */
-    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false): array
+    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = ''): array
     {
         $log = $this->tmp . '/compose.log';
         @unlink($log);
@@ -123,21 +160,25 @@ config --images", $run['compose'], 'nothing built, nothing stopped');
         chmod($this->tmp . '/docker', 0755);
         $script = $this->script();
         $functions = '';
-        foreach (['images_built_here', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
+        foreach (['images_built_here', 'service_image', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
             $functions .= $m[0] . "\n";
         }
         $sh = "env_val() { case \$1 in SEMITEXA_IMAGE_BUILD) printf %s " . escapeshellarg($build) . " ;; *) printf %s \"\${2:-}\" ;; esac; }\n"
-            . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$1\" in config) " . ($configFails ? 'return 1' : ($configEmpty ? ':' : "printf 'proj-app\\nmysql:8.4\\n'")) . " ;; pull) " . ($pullFails ? 'return 1' : 'return 0') . " ;; esac; return 0; }\n"
+            . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$*\" in\n"
+            . "  config) " . ($configFails ? 'return 1' : "printf '" . "name: proj\\nservices:\\n  app:\\n    build:\\n      context: .\\n" . ($appImage !== '' ? "    image: " . $appImage . "\\n" : '') . "  setup:\\n    image: proj-setup\\nnetworks:\\n  default:\\n    name: proj_default\\nvolumes:\\n  nope:\\n    name: proj_nope\\n" . "'") . " ;;\n"
+            . "  config*) " . ($configFails ? 'return 1' : ($configEmpty ? ':' : "printf 'proj-app\\nmysql:8.4\\n'")) . " ;;\n"
+            . "  pull*) " . ($pullFails ? 'return 1' : 'return 0') . " ;;\n"
+            . "esac; return 0; }\n"
             . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\" >&2; }\nwarn() { echo \"\$*\" >&2; }\n"
             . $functions . $call;
         $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         self::assertIsResource($proc);
-        stream_get_contents($pipes[1]);
+        $stdout = trim((string) stream_get_contents($pipes[1]));
         $stderr = (string) stream_get_contents($pipes[2]);
         $status = proc_close($proc);
 
-        return ['status' => $status, 'compose' => is_file($log) ? trim((string) file_get_contents($log)) : '', 'stderr' => $stderr];
+        return ['status' => $status, 'compose' => is_file($log) ? trim((string) file_get_contents($log)) : '', 'stdout' => $stdout, 'stderr' => $stderr];
     }
 
     private function script(): string
