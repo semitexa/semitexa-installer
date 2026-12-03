@@ -84,11 +84,15 @@ final class E2eOwnDatabaseTest extends TestCase
         self::assertStringNotContainsString('-v ./', $args);
     }
 
-    /** The arguments are word-split: a root they would split or glob keeps the relative form. */
+    /**
+     * The arguments are word-split: a root they would split or glob keeps the
+     * relative form, and so does one with a colon, which would split the -v
+     * spec itself (review, installer#148).
+     */
     #[Test]
-    public function a_root_with_a_space_or_a_glob_character_keeps_the_relative_mounts(): void
+    public function a_root_with_a_space_a_glob_character_or_a_colon_keeps_the_relative_mounts(): void
     {
-        foreach (['with space', 'with[bracket', 'with*star'] as $name) {
+        foreach (['with space', 'with[bracket', 'with*star', 'with:colon'] as $name) {
             $root = $this->root([], true);
             $odd = $root . '/' . $name;
             mkdir($odd);

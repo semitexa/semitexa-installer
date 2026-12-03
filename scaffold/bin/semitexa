@@ -5439,10 +5439,12 @@ e2e_app_args() {
     # v2.33) hands a relative `run -v` to the daemon as a volume name, and the
     # seeding failed (tk-e2e-mounts-on-older-compose). The callers word-split
     # these arguments, so a root holding whitespace or a glob character keeps
-    # the relative form, which current Compose resolves (v5.8 does).
+    # the relative form, which current Compose resolves (v5.8 does); so does a
+    # root with a colon, which would split the -v source:target spec (review,
+    # installer#148).
     _e2e_base=./var/e2e
     case "$PROJECT_ROOT" in
-        *[[:space:]*?[]*) ;;
+        *[[:space:]]*|*[*?[]*|*:*) ;;
         /*) _e2e_base="$PROJECT_ROOT/var/e2e" ;;
     esac
     for _e2e_dir in $E2E_RUNTIME_DIRS; do
