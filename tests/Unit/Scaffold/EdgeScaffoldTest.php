@@ -61,8 +61,56 @@ final class EdgeScaffoldTest extends TestCase
         // `up` without the overlay no longer knows the edge, so one left from
         // a start with EDGE_DOMAINS kept 80 and 443 open (review, installer#144).
         // Only the edge: --remove-orphans would take the project's other orphans.
-        self::assertMatchesRegularExpression('/\[ "\$\{1:-\}" = up \] && \[ -f "\$PROJECT_ROOT\/docker-compose\.edge\.yml" \] && \[ -z "\$\(env_val EDGE_DOMAINS ""\)" \]; then\n.*\$\(compose_all_args\) rm --stop --force edge /s', $m[0]);
         self::assertDoesNotMatchRegularExpression('/^\s*\$_compose .*--remove-orphans/m', $m[0]);
+        $this->project(['docker-compose.edge.yml']);
+
+        $calls = $this->runCompose($m[0], ['EDGE_DOMAINS' => ''], removalFails: false);
+        self::assertSame(0, $calls['status'], $calls['log']);
+        self::assertSame("-f docker-compose.yml -f docker-compose.edge.yml rm --stop --force edge\nup -d", $calls['log']);
+
+        // A removal that fails stops the start: the old edge would keep serving.
+        $calls = $this->runCompose($m[0], ['EDGE_DOMAINS' => ''], removalFails: true);
+        self::assertSame(1, $calls['status']);
+        self::assertSame('-f docker-compose.yml -f docker-compose.edge.yml rm --stop --force edge', $calls['log'], 'no up after the failure');
+        self::assertStringContainsString('could not be removed', $calls['stderr']);
+
+        $calls = $this->runCompose($m[0], ['EDGE_DOMAINS' => 'example.com'], removalFails: false);
+        self::assertSame('-f docker-compose.yml -f docker-compose.edge.yml up -d', $calls['log'], 'with EDGE_DOMAINS the edge is wanted');
+    }
+
+    /**
+     * run_compose from bin/semitexa with compose replaced by a recorder.
+     *
+     * @param array<string, string> $env
+     * @return array{status: int, log: string, stderr: string}
+     */
+    private function runCompose(string $runCompose, array $env, bool $removalFails): array
+    {
+        $log = $this->tmp . '/compose.log';
+        @unlink($log);
+        $fake = $this->tmp . '/fake-compose';
+        file_put_contents($fake, "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg($log) . "\ncase \"\$*\" in *' rm '*) " . ($removalFails ? "echo 'invalid port' >&2; exit 15" : 'exit 0') . " ;; esac\nexit 0\n");
+        chmod($fake, 0755);
+        $script = (string) file_get_contents($this->root . '/bin/semitexa');
+        $functions = '';
+        foreach (['compose_args', 'compose_all_args'] as $function) {
+            preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $f);
+            $functions .= $f[0] . "\n";
+        }
+        $values = '';
+        foreach ($env as $key => $value) {
+            $values .= "    {$key}) printf '%s' " . escapeshellarg($value) . " ;;\n";
+        }
+        $sh = "env_val() {\n  case \$1 in\n{$values}    *) printf '%s' \"\${2:-}\" ;;\n  esac\n}\n"
+            . 'compose_bin() { printf %s ' . escapeshellarg($fake) . "; }\nenv_export_compose_context() { :; }\ncompose_write_worker_env() { :; }\n"
+            . $functions . $runCompose . "\nrun_compose up -d";
+        $proc = proc_open(['env', '-i', 'PATH=/usr/bin:/bin', 'PROJECT_ROOT=' . $this->tmp, 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        $status = proc_close($proc);
+
+        return ['status' => $status, 'log' => is_file($log) ? trim((string) file_get_contents($log)) : '', 'stderr' => $stderr];
     }
 
     #[Test]

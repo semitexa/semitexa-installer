@@ -391,10 +391,16 @@ run_compose() {
         # An edge left from a start when EDGE_DOMAINS was set would keep 80 and
         # 443 open after it is taken out: `up` without the overlay does not
         # know the service any more. Only the edge is removed; --remove-orphans
-        # would take the project's other orphans with it (review, installer#144).
+        # would take the project's other orphans with it. A removal that fails
+        # stops the start: going on would leave the old edge serving
+        # (review, installer#144).
         if [ "${1:-}" = up ] && [ -f "$PROJECT_ROOT/docker-compose.edge.yml" ] && [ -z "$(env_val EDGE_DOMAINS "")" ]; then
             # shellcheck disable=SC2046
-            $_compose $(compose_all_args) rm --stop --force edge >/dev/null 2>&1 || true
+            if ! _rm_out="$($_compose $(compose_all_args) rm --stop --force edge 2>&1)"; then
+                printf '%s\n' "$_rm_out" >&2
+                printf 'The edge from an earlier start could not be removed, and it may still serve ports 80 and 443. Fix the error above, or stop it with: bin/semitexa server:stop\n' >&2
+                exit 1
+            fi
         fi
         if [ -n "$_overlays" ]; then
             # shellcheck disable=SC2086
