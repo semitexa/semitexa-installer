@@ -2101,10 +2101,19 @@ router_unmark_stopped() {
 # installer#149). Without the lock it renders as before; a caller that holds
 # it already keeps it.
 router_render_and_reload_locked() {
-    _rrl_own=''
-    if [ -z "${ROUTER_LOCK_HELD:-}" ] && router_lock_acquire; then _rrl_own=1; fi
+    _rrl_own='' _rrl_late=''
+    if [ -z "${ROUTER_LOCK_HELD:-}" ]; then
+        if router_lock_acquire; then _rrl_own=1; else _rrl_late=1; fi
+    fi
     if router_generate_nginx_config; then router_reload_proxy; fi
     if [ -n "$_rrl_own" ]; then router_lock_release; fi
+    # Rendered without the lock after the wait ran out: a run that holds it
+    # may have read the routes before this one and install its config after
+    # it, with nothing rendering again (review, installer#149). Said, with the
+    # command that renders them again.
+    if [ -n "$_rrl_late" ]; then
+        warn "Another run held the local router's lock past the wait, so its config may land after this one and leave out what changed here. If a domain of this project answers 404, run bin/semitexa local-router:restart."
+    fi
     return 0
 }
 

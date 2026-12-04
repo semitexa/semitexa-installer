@@ -149,6 +149,19 @@ final class RouterRendersFromLabelsTest extends TestCase
     }
 
     #[Test]
+    public function a_render_after_the_lock_wait_ran_out_says_how_to_render_again(): void
+    {
+        // CodeRabbit, installer#149: a run holding the lock past the wait may
+        // install its config after this unlocked one.
+        $out = $this->shellOut('router_lock_acquire() { return 1; }; router_generate_nginx_config() { echo rendered; }; router_reload_proxy() { echo reloaded; }; router_render_and_reload_locked', 'blog');
+
+        self::assertStringContainsString("rendered\nreloaded\n", $out);
+        self::assertStringContainsString('run bin/semitexa local-router:restart', $out);
+        $quiet = $this->shellOut('router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }; router_generate_nginx_config() { echo rendered; }; router_reload_proxy() { :; }; router_render_and_reload_locked', 'blog');
+        self::assertSame("rendered\n", $quiet, 'the lock had: it renders and says nothing more');
+    }
+
+    #[Test]
     public function the_render_asks_docker_nothing_about_who_runs(): void
     {
         $this->runScript('router_generate_nginx_config');
@@ -210,6 +223,18 @@ final class RouterRendersFromLabelsTest extends TestCase
     private function domains(): string
     {
         return (string) file_get_contents($this->root . '/home/.semitexa/router/nginx/generated/domains.conf');
+    }
+
+    private function shellOut(string $calls, string $project): string
+    {
+        $harness = 'SEMITEXA_BIN_SOURCE_ONLY=1; . ' . escapeshellarg((string) realpath(self::SCRIPT)) . "\n"
+            . 'PROJECT_ROOT=' . escapeshellarg($this->root . '/' . $project) . "; cd \"\$PROJECT_ROOT\"\n"
+            . $calls . "\n";
+        file_put_contents($this->root . '/harness-out.sh', $harness);
+        exec('PATH=' . escapeshellarg($this->root . '/stub') . ':/usr/bin:/bin HOME=' . escapeshellarg($this->root . '/home') . ' SEMITEXA_HOME= sh ' . escapeshellarg($this->root . '/harness-out.sh') . ' 2>&1', $output, $status);
+        self::assertSame(0, $status, implode("\n", $output));
+
+        return implode("\n", $output) . "\n";
     }
 
     private function runScript(string $calls, string $project = 'shop'): void
