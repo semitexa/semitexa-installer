@@ -577,6 +577,12 @@ router_validate_domain() {
     case "$_vd_label" in
         *[!a-z0-9.-]*|-*|*-) return 1 ;;
     esac
+    # A punycode label (xn--): Caddy decodes it, and one that does not decode
+    # made it refuse the whole config, every domain with it (CodeRabbit,
+    # installer#152). A local .test name has no need of one.
+    case ".$_vd_label" in
+        *.xn--*) return 1 ;;
+    esac
     return 0
 }
 
@@ -2074,6 +2080,11 @@ EOF
     PROJECT_ROOT="$_saved_project_root"
     if [ -n "$_saved_cpn_set" ]; then COMPOSE_PROJECT_NAME="$_saved_cpn"; else unset COMPOSE_PROJECT_NAME; fi
     _rn_st=1
+    if [ "$_rn_ok" -eq 1 ] && ! router_proxy_candidate_accepted "$_rn_default" "$_rn_domains"; then
+        rm -f "$_rn_default" "$_rn_domains" 2>/dev/null || :
+        warn "The shared router refused the config rendered for it: it keeps the one it had, and its files are left as they were. See why with: docker exec semitexa-router-proxy caddy validate --config /tmp/semitexa-Caddyfile --adapter caddyfile; the entry added last is in $ROUTER_REGISTRY_DIR."
+        return 1
+    fi
     if [ "$_rn_ok" -eq 1 ]; then
         _rn_st=0
         router_install_rendered_all "$_rn_default" "$ROUTER_PROXY_MAIN" "$_rn_domains" "$ROUTER_PROXY_DOMAINS" || _rn_st=$?
@@ -2084,6 +2095,21 @@ EOF
     [ "$_rn_st" -ne 2 ] || return 1
     warn "Could not write the shared router's proxy config in $ROUTER_PROXY_DIR: the router keeps the config it had, without what was registered or moved since. Free space there or make it writable, then run this again."
     return 1
+}
+
+# Whether the running Caddy takes the rendered pair ($1 the Caddyfile, $2 the
+# domains), checked inside it before either replaces the files it reads: a
+# config it refuses would otherwise stay on disk, and the next start of the
+# router would load it and route nothing (CodeRabbit, installer#152). The
+# pair goes in by stdin, under /tmp, its import pointed there. A router that
+# is not running Caddy is not asked: what is admitted is what Caddy takes
+# (router_route_admit), and a reload validates again.
+router_proxy_candidate_accepted() {
+    _pca_state="$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' semitexa-router-proxy 2>/dev/null)" || return 0
+    case "$_pca_state" in "true caddy:"*) ;; *) return 0 ;; esac
+    docker exec -i semitexa-router-proxy sh -c 'cat > /tmp/semitexa-domains.caddy' < "$2" >/dev/null 2>&1 || return 0
+    sed 's#^import /etc/caddy/domains\.caddy$#import /tmp/semitexa-domains.caddy#' "$1" \
+        | docker exec -i semitexa-router-proxy sh -c 'cat > /tmp/semitexa-Caddyfile && caddy validate --config /tmp/semitexa-Caddyfile --adapter caddyfile' >/dev/null 2>&1
 }
 
 # A project on docker-compose.router.yml that server:stop took down is marked

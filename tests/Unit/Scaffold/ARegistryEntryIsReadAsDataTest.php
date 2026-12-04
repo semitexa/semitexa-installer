@@ -304,6 +304,37 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
         self::assertStringContainsString('http://blog.test {', $proxy, 'the others still routed');
     }
 
+    /**
+     * CodeRabbit, installer#152: Caddy decodes a punycode label, and one that
+     * does not decode (xn--0) made it refuse the whole config. Measured on
+     * caddy:2.10.2-alpine: only such labels; ab--c, -a, a..b it takes.
+     */
+    #[Test]
+    public function a_punycode_label_is_not_admitted(): void
+    {
+        file_put_contents($this->tmp . '/domains/xn--0.test.env', "DOMAIN=xn--0.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\n");
+        file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9556\n");
+
+        $out = $this->shell(
+            ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
+                . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
+                . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf' . "\n"
+                . 'router_generate_proxy_config; echo "status=$?"' . "\n"
+                . 'for d in xn--0.test XN--0.test a.xn--0.test xn--80ak6aa92e.test ab--c.test a-b.test; do router_validate_domain "$d" && echo "takes $d" || echo "refuses $d"; done',
+        );
+
+        self::assertSame([
+            'WARN Left out of the local router: xn--0.test.env does not name a .test domain.',
+            'status=0',
+            'refuses xn--0.test', 'refuses XN--0.test', 'refuses a.xn--0.test', 'refuses xn--80ak6aa92e.test',
+            'takes ab--c.test', 'takes a-b.test',
+        ], $out);
+        $proxy = (string) file_get_contents($this->tmp . '/domains.conf');
+        self::assertStringContainsString('http://shop.test {', $proxy);
+        self::assertStringNotContainsString('xn--', $proxy);
+    }
+
     /** Review, update#113: the loader takes a carriage return at a line's end for a CRLF ending, so such a root would not match itself. */
     #[Test]
     public function a_root_ending_in_a_carriage_return_is_not_recorded(): void

@@ -148,6 +148,36 @@ final class RouterContainerRouteTest extends TestCase
         self::assertStringContainsString('http://shop.test {', $this->domains());
     }
 
+    /**
+     * CodeRabbit, installer#152: a config Caddy refuses was put in place
+     * before the reload validated it, and the next start of the router
+     * loaded it and routed nothing. The running Caddy is asked first; a
+     * refused pair leaves the files as they were.
+     */
+    #[Test]
+    public function a_render_the_running_caddy_refuses_leaves_the_files_as_they_were(): void
+    {
+        $this->entry('shop.test', '');
+        $this->runScript('router_generate_proxy_config');
+        $before = $this->domains();
+        self::assertStringContainsString('http://shop.test {', $before);
+
+        $stub = (string) file_get_contents($this->root . '/stub/docker');
+        file_put_contents($this->root . '/stub/docker', str_replace(
+            "  'compose version') exit 0 ;;",
+            "  'compose version') exit 0 ;;\n              'inspect -f {{.State.Running}} {{.Config.Image}} semitexa-router-proxy') echo 'true caddy:2.10.2-alpine' ;;\n              *'caddy validate --config /tmp/semitexa-Caddyfile'*) cat > /dev/null; exit 1 ;;\n              'exec -i semitexa-router-proxy sh -c '*) cat > '{$this->root}/candidate'; exit 0 ;;",
+            $stub,
+        ));
+        $this->entry('blog.test', '', '/elsewhere/blog', 9600);
+        $this->runScript('if router_generate_proxy_config 2> ' . escapeshellarg($this->root . '/said') . '; then echo installed; else echo kept; fi > ' . escapeshellarg($this->root . '/status'));
+
+        self::assertSame("kept\n", (string) file_get_contents($this->root . '/status'));
+        self::assertStringContainsString('http://blog.test {', (string) file_get_contents($this->root . '/candidate'), 'the new pair was handed to Caddy');
+        self::assertSame($before, $this->domains(), 'the routes before are left in place');
+        self::assertStringContainsString('The shared router refused the config rendered for it', (string) file_get_contents($this->root . '/said'));
+        self::assertSame(['Caddyfile', 'domains.caddy'], array_values(array_diff(scandir($this->root . '/home/.semitexa/router/caddy') ?: [], ['.', '..'])), 'nothing left beside them');
+    }
+
     #[Test]
     public function a_rewrite_before_the_app_is_up_keeps_the_route_of_its_own_project_only(): void
     {
