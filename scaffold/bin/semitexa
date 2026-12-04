@@ -3575,7 +3575,9 @@ project_localhost_url() {
     else
         _plu="${COMPOSE_PROJECT_NAME:-}"
     fi
-    _plu="$(printf '%s' "${_plu:-$(basename "$PROJECT_ROOT")}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-63 | sed 's/-*$//')"
+    # LC_ALL=C: under a UTF-8 locale [^a-z0-9-] lets accented letters through,
+    # and cut counts characters, not the bytes a DNS label is limited to.
+    _plu="$(printf '%s' "${_plu:-$(basename "$PROJECT_ROOT")}" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | LC_ALL=C cut -c1-63 | LC_ALL=C sed 's/-*$//')"
     printf 'http://%s.localhost:%s' "${_plu:-app}" "$1"
 }
 

@@ -30,6 +30,10 @@ final class ServerStartPrintsTheLocalhostNameTest extends TestCase
         yield ".env's empty name over the caller's" => ['caller', '/work/checkout', 'http://checkout.localhost:9507', 'COMPOSE_PROJECT_NAME='];
         yield 'the compose project name first' => ['My_Shop', '/work/anything', 'http://my-shop.localhost:9507'];
         yield 'nothing usable' => ['---', '/work/x', 'http://app.localhost:9507'];
+        // Review: under a UTF-8 locale GNU sed let accented letters through. With
+        // LC_ALL=C every byte outside the class is a dash (é is two); a sed that
+        // reads characters gives one dash per letter, and fails this case.
+        yield 'non-ASCII letters, under a UTF-8 locale' => ['Café_é1', '/work/x', 'http://caf-----1.localhost:9507'];
         yield 'longer than a DNS label' => [str_repeat('a', 70), '/work/x', 'http://' . str_repeat('a', 63) . '.localhost:9507'];
         yield 'a cut that would end in a dash' => [str_repeat('a', 62) . '-b', '/work/x', 'http://' . str_repeat('a', 62) . '.localhost:9507'];
     }
@@ -47,7 +51,7 @@ final class ServerStartPrintsTheLocalhostNameTest extends TestCase
             . 'PROJECT_ROOT=' . escapeshellarg($root) . "\n"
             . ($composeName === '' ? 'unset COMPOSE_PROJECT_NAME' : 'COMPOSE_PROJECT_NAME=' . escapeshellarg($composeName)) . "\n"
             . "project_localhost_url 9507\n";
-        exec('sh -c ' . escapeshellarg($script) . ' 2>&1', $output, $status);
+        exec('LC_ALL=C.UTF-8 sh -c ' . escapeshellarg($script) . ' 2>&1', $output, $status);
         if ($env !== '') {
             exec('rm -rf ' . escapeshellarg(dirname($root)));
         }
