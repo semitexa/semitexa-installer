@@ -5435,10 +5435,20 @@ E2E_RUNTIME_DIRS="run runtime cache lock log tmp migrations"
 # The env and mounts the E2E app and its seeding run share.
 e2e_app_args() {
     _e2e_args="-e DB_DATABASE=$(e2e_db_name) -e CACHE_ENV=e2e -e NATS_QUEUE_STREAM=QUEUE_E2E -e NATS_QUEUE_SUBJECT_PREFIX=e2e.queue. -e LEDGER_STREAM=EVENTS_E2E -e LEDGER_SUBJECT_PREFIX=e2e.events"
+    # Absolute where the root allows it: Compose v2.x (docker:27-cli carries
+    # v2.33) hands a relative `run -v` to the daemon as a volume name, and the
+    # seeding failed (tk-e2e-mounts-on-older-compose). The callers word-split
+    # these arguments, so a root holding whitespace or a glob character keeps
+    # the relative form, which current Compose resolves (v5.8 does); so does a
+    # root with a colon, which would split the -v source:target spec (review,
+    # installer#148).
+    _e2e_base=./var/e2e
+    case "$PROJECT_ROOT" in
+        *[[:space:]]*|*[*?[]*|*:*) ;;
+        /*) _e2e_base="$PROJECT_ROOT/var/e2e" ;;
+    esac
     for _e2e_dir in $E2E_RUNTIME_DIRS; do
-        # Relative: the script runs from PROJECT_ROOT, and a path with a space
-        # in it would split here.
-        _e2e_args="$_e2e_args -v ./var/e2e/$_e2e_dir:/var/www/html/var/$_e2e_dir"
+        _e2e_args="$_e2e_args -v $_e2e_base/$_e2e_dir:/var/www/html/var/$_e2e_dir"
     done
     printf '%s' "$_e2e_args"
 }

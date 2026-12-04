@@ -66,20 +66,45 @@ final class E2eOwnDatabaseTest extends TestCase
     }
 
     #[Test]
-    public function its_app_gets_its_own_database_namespaces_and_runtime_dirs_by_relative_path(): void
+    public function its_app_gets_its_own_database_namespaces_and_runtime_dirs_by_absolute_path(): void
     {
-        $args = $this->appArgs(['DB_E2E_DATABASE' => 'my_e2e']);
+        $root = $this->root(['DB_E2E_DATABASE' => 'my_e2e'], true);
+        $args = $this->sh($root, "e2e_app_args\n");
 
         self::assertStringContainsString('-e DB_DATABASE=my_e2e', $args);
         foreach (['CACHE_ENV=e2e', 'NATS_QUEUE_STREAM=QUEUE_E2E', 'NATS_QUEUE_SUBJECT_PREFIX=e2e.queue.', 'LEDGER_STREAM=EVENTS_E2E', 'LEDGER_SUBJECT_PREFIX=e2e.events'] as $env) {
             self::assertStringContainsString('-e ' . $env, $args);
         }
         // migrations: the E2E database's sync history stays out of the project's (tk-e2e-run-leaves-sync-history).
+        // Absolute: Compose v2.x hands a relative `run -v` to the daemon as a volume name (tk-e2e-mounts-on-older-compose).
+        // A temp dir the fallback covers (whitespace, glob, colon) gets the relative form instead (review, installer#148).
+        $base = preg_match('/[\s*?\[:]/', $root) === 1 ? './var/e2e' : $root . '/var/e2e';
         foreach (['run', 'runtime', 'cache', 'lock', 'log', 'tmp', 'migrations'] as $dir) {
-            self::assertStringContainsString("-v ./var/e2e/{$dir}:/var/www/html/var/{$dir}", $args);
+            self::assertStringContainsString("-v {$base}/{$dir}:/var/www/html/var/{$dir}", $args);
         }
         self::assertStringNotContainsString('/var/www/html/var/storage', $args, 'project data under var/ stays shared');
-        self::assertStringNotContainsString('-v /', $args, 'relative mounts: a project path with a space cannot split them');
+        self::assertStringNotContainsString($base === './var/e2e' ? '-v /' : '-v ./', $args, 'one form for every dir');
+    }
+
+    /**
+     * The arguments are word-split: a root they would split or glob keeps the
+     * relative form, and so does one with a colon, which would split the -v
+     * spec itself (review, installer#148).
+     */
+    #[Test]
+    public function a_root_with_a_space_a_glob_character_or_a_colon_keeps_the_relative_mounts(): void
+    {
+        foreach (['with space', 'with[bracket', 'with*star', 'with:colon'] as $name) {
+            $root = $this->root([], true);
+            $odd = $root . '/' . $name;
+            mkdir($odd);
+            copy($root . '/.env', $odd . '/.env');
+            copy($root . '/docker-compose.e2e.yml', $odd . '/docker-compose.e2e.yml');
+            $args = $this->sh($odd, "e2e_app_args\n");
+
+            self::assertStringContainsString('-v ./var/e2e/cache:/var/www/html/var/cache', $args, $name);
+            self::assertStringNotContainsString($name, $args, $name . ': the root never reaches the split arguments');
+        }
     }
 
     #[Test]
