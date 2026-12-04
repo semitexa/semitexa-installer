@@ -1779,6 +1779,7 @@ router_proxy_networks() {
 # Names are read from Docker, never built: with the router on several
 # projects' networks, "app" names a different container on each.
 router_attach_project() {
+    router_unmark_stopped
     project_has_shared_domains || return 0
     docker inspect semitexa-router-proxy >/dev/null 2>&1 || return 0
     _ra_compose="$(compose_bin)"
@@ -1804,7 +1805,7 @@ router_attach_project() {
         # host-port route the warning names, or the domain stays a 502 (review, ultimate#145).
         # Not reloaded when the render failed: it said so, and the router
         # keeps the config it had.
-        if router_generate_nginx_config; then router_reload_proxy; fi
+        router_render_and_reload_locked
         return 0
     fi
     _ra_port="$(env_val SWOOLE_PORT 8080)"
@@ -1828,7 +1829,7 @@ router_attach_project() {
         router_registry_write_entry "$_ra_domain" "${_ra_hport:-$_ra_port}" "$_ra_mode" "$_ra_name" "$_ra_net" "$_ra_port" || :
     done
     PROJECT_ROOT="$_ra_root"
-    if router_generate_nginx_config; then router_reload_proxy; fi
+    router_render_and_reload_locked
 }
 
 # Takes the router off this project's networks, so `down` can remove them
@@ -1998,13 +1999,6 @@ EOF
 
     { printf '' > "$_rn_domains"; } 2>/dev/null || _rn_ok=0
     _router_nets="$(router_proxy_networks)"
-    # The directories of the projects with a container running, read once
-    # (tk-router-renders-from-labels). A docker that did not answer leaves
-    # the registry alone, as before.
-    _rn_roots='' _rn_docker=0
-    if _rn_roots="$(docker ps --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)"; then
-        _rn_docker=1
-    fi
     for _entry in "$ROUTER_REGISTRY_DIR"/*.env; do
         [ -f "$_entry" ] || continue
         DOMAIN='' PROJECT_ROOT='' COMPOSE_PROJECT_NAME='' UPSTREAM_HOST='' UPSTREAM_PORT='' MODE='' UPDATED_AT=''
@@ -2024,13 +2018,9 @@ EOF
             continue
         fi
         UPSTREAM_PORT="$ROUTE_PORT"
-        # A project with docker-compose.router.yml names its domains on its
-        # running app: with none of its containers running, it has no route,
-        # and the domain answers the router's 404 rather than a 502
-        # (tk-router-renders-from-labels). A project without the overlay keeps
-        # its entry, stopped or not, as before.
-        if [ "$_rn_docker" -eq 1 ] && [ -n "$PROJECT_ROOT" ] && [ -f "$PROJECT_ROOT/docker-compose.router.yml" ] \
-            && ! printf '%s\n' "$_rn_roots" | grep -Fx -- "$PROJECT_ROOT" >/dev/null 2>&1; then
+        # A project server:stop marked has no route: its domains answer the
+        # router's 404 rather than a 502 (tk-router-renders-from-labels).
+        if [ -n "$PROJECT_ROOT" ] && router_is_marked_stopped "$PROJECT_ROOT" "$_entry"; then
             continue
         fi
         case "$UPSTREAM_CONTAINER" in *[!A-Za-z0-9_.-]*) UPSTREAM_CONTAINER='' ;; esac
@@ -2064,15 +2054,70 @@ EOF
     return 1
 }
 
-# After server:stop: the router renders again, and this project's domains,
-# whose app no longer runs, answer its 404 instead of a 502
-# (tk-router-renders-from-labels). Only a project on docker-compose.router.yml:
-# the router keeps any other project's entry, stopped or not. Tried once under
-# the lock: a stop does not wait on another start, and the next render drops
-# the domains then.
+# A project on docker-compose.router.yml that server:stop took down is marked
+# in $ROUTER_ROOT/stopped, and every render leaves its entries out
+# (tk-router-renders-from-labels). Only the CLI writes and removes a mark, and
+# a render never asks Docker who runs: a snapshot of the running containers,
+# taken by one render while another project came up, removed that project's
+# route (review, installer#149). The file is named by a checksum of the
+# project's directory and holds the directory itself, which is what is compared.
+router_stopped_mark() {
+    printf '%s/stopped/%s' "$ROUTER_ROOT" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+}
+
+# $2: the registry entry asked about. A mark only counts while it is newer
+# than the entry: every start rewrites its entries before up, whatever version
+# of bin/semitexa runs it, so a project brought up again is routed even when
+# nothing removed its mark (Fable review, installer#149).
+router_is_marked_stopped() {
+    _ims="$(router_stopped_mark "$1")"
+    # Not newer, rather than older: a test(1) that compares whole seconds
+    # (busybox) sees a mark and an entry of the same second as equal.
+    [ -f "$_ims" ] && [ "$(cat "$_ims" 2>/dev/null)" = "$1" ] && { [ -z "${2:-}" ] || ! [ "$2" -nt "$_ims" ]; }
+}
+
+# Called when the project comes up (router_attach_project), before any return.
+# Under the lock, as every render that reads marks while projects come and go
+# (a stop's, an attach's): one that read the mark holds the lock until its
+# config is in place, so this project's own render comes after it. Removed
+# even when the lock is not had: a mark left over would keep a running project
+# unrouted. A caller that holds the lock already keeps it.
+router_unmark_stopped() {
+    _ums="$(router_stopped_mark "$PROJECT_ROOT")"
+    [ -e "$_ums" ] || return 0
+    if [ -n "${ROUTER_LOCK_HELD:-}" ]; then
+        rm -f "$_ums" 2>/dev/null || :
+    elif router_lock_acquire; then
+        rm -f "$_ums" 2>/dev/null || :
+        router_lock_release
+    else
+        rm -f "$_ums" 2>/dev/null || :
+    fi
+}
+
+# Renders and reloads under the router lock (waited for), so two projects
+# coming up at once, or one coming up while another stops, cannot install a
+# config that read the other's mark before it was removed (Fable review,
+# installer#149). Without the lock it renders as before; a caller that holds
+# it already keeps it.
+router_render_and_reload_locked() {
+    _rrl_own=''
+    if [ -z "${ROUTER_LOCK_HELD:-}" ] && router_lock_acquire; then _rrl_own=1; fi
+    if router_generate_nginx_config; then router_reload_proxy; fi
+    if [ -n "$_rrl_own" ]; then router_lock_release; fi
+    return 0
+}
+
+# After server:stop: the project is marked, the router renders again under the
+# lock, and its domains answer the router's 404 instead of a 502. Only a
+# project on docker-compose.router.yml: any other keeps its entries, stopped
+# or not. The render is tried once: a stop does not wait on another start, and
+# the next render leaves the domains out then.
 router_drop_stopped_project() {
     [ -f "$PROJECT_ROOT/docker-compose.router.yml" ] || return 0
     project_has_shared_domains || return 0
+    _dsp="$(router_stopped_mark "$PROJECT_ROOT")"
+    { mkdir -p "${_dsp%/*}" && printf '%s' "$PROJECT_ROOT" > "$_dsp"; } 2>/dev/null || return 0
     docker inspect semitexa-router-proxy >/dev/null 2>&1 || return 0
     router_lock_acquire 1 || return 0
     if router_generate_nginx_config; then router_reload_proxy; fi

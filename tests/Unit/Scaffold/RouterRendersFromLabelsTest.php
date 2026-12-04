@@ -10,15 +10,19 @@ use PHPUnit\Framework\TestCase;
 /**
  * ep-local-router-on-caddy, step 3 (tk-router-renders-from-labels).
  *
- * The router config is rendered from the registry and the running
- * containers. A project on docker-compose.router.yml is routed while one of
- * its containers runs; stopped, its domains answer the router's 404, not a
- * 502. A project without the overlay (an older scaffold) keeps its entry as
- * before. A domain only a label names is not routed in this step: the
- * registry still holds what local-domain:remove took away (review,
- * installer#149), so the label becomes the source when the registry goes
- * (tk-router-registry-removed). Driven against a stub docker; the functions
- * are the script's own.
+ * A project on docker-compose.router.yml that server:stop took down has no
+ * route: its domains answer the router's 404, not a 502. A project without
+ * the overlay (an older scaffold) keeps its entry as before.
+ *
+ * Review on installer#149 shaped how:
+ * - Domains are not read from labels in this step. The registry still holds
+ *   what local-domain:remove took away, so the label becomes the source only
+ *   when the registry goes (tk-router-registry-removed).
+ * - Who is stopped is a mark the CLI writes and removes under the router
+ *   lock, not a snapshot of `docker ps`. A snapshot taken by one render
+ *   while another project came up removed that project's route.
+ *
+ * Driven against a stub docker; the functions are the script's own.
  */
 final class RouterRendersFromLabelsTest extends TestCase
 {
@@ -30,7 +34,7 @@ final class RouterRendersFromLabelsTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->root = sys_get_temp_dir() . '/semitexa-router-labels-' . bin2hex(random_bytes(4));
+        $this->root = sys_get_temp_dir() . '/semitexa-router-stopped-' . bin2hex(random_bytes(4));
         mkdir($this->root . '/home/.semitexa/router/registry/domains', 0755, true);
         mkdir($this->root . '/home/.semitexa/router/nginx/generated', 0755, true);
         mkdir($this->root . '/stub', 0755, true);
@@ -42,16 +46,10 @@ final class RouterRendersFromLabelsTest extends TestCase
         touch($this->root . '/shop/docker-compose.router.yml');
         touch($this->root . '/blog/docker-compose.router.yml');
         $this->log = $this->root . '/docker.log';
-        $this->ps('');
-        // docker: the router is on its own network and on shop_default. `ps`
-        // answers from a file, or fails with PS_EXIT. Every call is logged.
+        // docker: the router runs; every call is logged and answers nothing.
         file_put_contents($this->root . '/stub/docker', <<<SH
             #!/bin/sh
             printf '%s\\n' "\$*" >> '{$this->log}'
-            case "\$*" in
-              'ps --format '*) [ -z "\${PS_EXIT:-}" ] || exit "\$PS_EXIT"; cat '{$this->root}/ps.out'; exit 0 ;;
-              *'.NetworkSettings.Networks'*' semitexa-router-proxy') printf 'router_default\\nshop_default\\n\\n' ;;
-            esac
             exit 0
             SH);
         chmod($this->root . '/stub/docker', 0755);
@@ -66,79 +64,120 @@ final class RouterRendersFromLabelsTest extends TestCase
     }
 
     #[Test]
-    public function a_stopped_project_on_the_overlay_has_no_route_and_an_older_one_keeps_its_own(): void
+    public function server_stop_marks_the_project_and_its_domains_go_while_the_others_stay(): void
     {
-        // Only shop runs; blog (overlay) and old (no overlay) are stopped.
-        $this->ps("{$this->root}/shop\n\n{$this->root}/shop-not-a-root\n");
-
-        $this->runScript('router_generate_nginx_config');
-        $conf = $this->domains();
-
-        self::assertStringContainsString("server_name shop.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9507;", $conf, 'a running project keeps its entry\'s route');
-        self::assertStringNotContainsString('blog.test', $conf, 'a stopped project on the overlay answers 404');
-        self::assertStringContainsString("server_name old.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9700;", $conf, 'a project without the overlay keeps its entry, stopped or not');
-    }
-
-    // verify:accept-test-change the label-only routing these checks held is cut from this step (CodeRabbit Major, installer#149: it undid local-domain:remove); it returns with tk-router-registry-removed
-    #[Test]
-    public function a_domain_only_a_label_names_is_not_routed_yet(): void
-    {
-        // local-domain:remove took a domain out of the registry while the
-        // running app's label still names it: the render reads the label of
-        // no container, so the removal holds (review, installer#149).
-        $this->ps("{$this->root}/shop\n");
-
-        $this->runScript('router_generate_nginx_config');
-        $conf = $this->domains();
-
-        self::assertStringContainsString('server_name shop.test;', $conf);
-        self::assertStringNotContainsString('semitexa.router.domains', (string) file_get_contents($this->log), 'the render does not read the domains label');
-    }
-
-    #[Test]
-    public function a_docker_that_does_not_answer_leaves_every_entry_routed(): void
-    {
-        $this->runScript('router_generate_nginx_config', 'PS_EXIT=1');
-        $conf = $this->domains();
-
-        foreach (['shop.test', 'blog.test', 'old.test'] as $domain) {
-            self::assertStringContainsString("server_name {$domain};", $conf, $domain);
-        }
-    }
-
-    #[Test]
-    public function server_stop_renders_after_down_and_the_stopped_domains_go(): void
-    {
-        $this->ps("{$this->root}/shop\n{$this->root}/blog\n");
         $this->runScript('router_generate_nginx_config');
         self::assertStringContainsString('server_name shop.test;', $this->domains(), 'routed while it runs');
 
-        // shop stops: its app is gone from `ps`.
-        $this->ps("{$this->root}/blog\n");
-        $this->runScript('router_drop_stopped_project', '', 'shop');
+        $this->runScript('router_drop_stopped_project', 'shop');
         $after = $this->domains();
+
         // Read first: an emptied config would also hold no shop.test (review, installer#149).
-        self::assertStringContainsString('server_name blog.test;', $after, 'a running project keeps its route');
-        self::assertStringContainsString('server_name old.test;', $after, 'a project without the overlay keeps its route');
+        self::assertStringContainsString("server_name blog.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9600;", $after, 'another project on the overlay keeps its route');
+        self::assertStringContainsString("server_name old.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9700;", $after, 'a project without the overlay keeps its route');
         self::assertStringNotContainsString('shop.test', $after);
         self::assertStringContainsString("exec semitexa-router-proxy nginx -s reload\n", (string) file_get_contents($this->log));
+        self::assertStringEqualsFile($this->mark('shop'), $this->root . '/shop', 'the mark holds the directory');
 
+        // Every later render leaves it out too, whoever runs it.
+        $this->runScript('router_generate_nginx_config', 'blog');
+        self::assertStringContainsString('server_name blog.test;', $this->domains());
+        self::assertStringNotContainsString('shop.test', $this->domains());
+    }
+
+    #[Test]
+    public function the_project_coming_up_removes_its_mark_and_is_routed_again(): void
+    {
+        $this->runScript('router_drop_stopped_project', 'shop');
+        self::assertFileExists($this->mark('shop'));
+
+        // The first thing attach does, before any of its early returns.
+        $this->runScript('router_attach_project; router_generate_nginx_config', 'shop');
+
+        self::assertFileDoesNotExist($this->mark('shop'));
+        self::assertStringContainsString('server_name shop.test;', $this->domains());
+    }
+
+    #[Test]
+    public function a_start_that_rewrote_the_entries_outranks_a_mark_nothing_removed(): void
+    {
+        // A start by a bin/semitexa without marks (a rollback), or one that
+        // stopped before attach: its sync rewrote the entries after the stop
+        // (Fable review, installer#149).
+        $this->runScript('router_drop_stopped_project', 'shop');
+        self::assertStringNotContainsString('shop.test', $this->domains());
+        touch($this->root . '/home/.semitexa/router/registry/domains/shop.test.env', time() + 5);
+
+        $this->runScript('router_generate_nginx_config', 'blog');
+
+        self::assertFileExists($this->mark('shop'), 'the mark is still there');
+        self::assertStringContainsString('server_name shop.test;', $this->domains());
+    }
+
+    #[Test]
+    public function an_attach_renders_under_the_lock_and_gives_it_back(): void
+    {
+        // Two projects coming up at once: each attach's render is serialised
+        // with the other's, and with a stop's (Fable review, installer#149).
+        $this->runScript('router_generate_nginx_config() { printf "held=%s\n" "$ROUTER_LOCK_HELD" >> ' . escapeshellarg($this->root . '/renders') . '; }; router_render_and_reload_locked; printf "after=%s\n" "$ROUTER_LOCK_HELD" >> ' . escapeshellarg($this->root . '/renders'), 'blog');
+
+        self::assertSame("held=1\nafter=\n", (string) file_get_contents($this->root . '/renders'));
+        $script = (string) file_get_contents(self::SCRIPT);
+        self::assertSame(1, preg_match('/^router_attach_project\(\) \{\n(.*?)^\}\n/ms', $script, $body));
+        self::assertSame(2, substr_count($body[1], 'router_render_and_reload_locked'), 'both of attach\'s renders');
+        self::assertStringNotContainsString('router_generate_nginx_config', $body[1], 'no render of its own outside the lock');
+        self::assertStringStartsWith('    router_unmark_stopped', $body[1], 'the mark goes first, before any return');
+    }
+
+    #[Test]
+    public function the_render_asks_docker_nothing_about_who_runs(): void
+    {
+        $this->runScript('router_generate_nginx_config');
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('semitexa-router-proxy', $log, 'the stub was called');
+        self::assertStringNotContainsString('ps ', $log, 'no snapshot of the running containers');
+        self::assertStringNotContainsString('semitexa.router.domains', $log, 'no domain from a label');
+    }
+
+    #[Test]
+    public function a_mark_that_names_another_directory_drops_nothing(): void
+    {
+        mkdir(dirname($this->mark('shop')), 0755, true);
+        file_put_contents($this->mark('shop'), $this->root . '/elsewhere');
+
+        $this->runScript('router_generate_nginx_config');
+
+        self::assertStringContainsString('server_name shop.test;', $this->domains());
+    }
+
+    #[Test]
+    public function server_stop_marks_after_down(): void
+    {
         $script = (string) file_get_contents(self::SCRIPT);
         self::assertSame(1, preg_match('/^cmd_server_stop\(\) \{\n(.*?)^\}\n/ms', $script, $body));
         $down = strpos($body[1], 'down --remove-orphans');
         $drop = strpos($body[1], 'router_drop_stopped_project');
         self::assertIsInt($down);
-        self::assertIsInt($drop, 'server:stop renders');
-        self::assertGreaterThan($down, $drop, 'after down: the app is gone from ps by then');
+        self::assertIsInt($drop, 'server:stop marks and renders');
+        self::assertGreaterThan($down, $drop, 'after down');
     }
 
     #[Test]
     public function a_stop_of_a_project_without_the_overlay_leaves_the_router_alone(): void
     {
-        $this->runScript('router_drop_stopped_project', '', 'old');
+        $this->runScript('router_drop_stopped_project', 'old');
 
+        self::assertFileDoesNotExist($this->mark('old'));
         self::assertFileDoesNotExist($this->root . '/home/.semitexa/router/nginx/generated/domains.conf');
         self::assertFileDoesNotExist($this->log, 'docker is not even asked');
+    }
+
+    private function mark(string $project): string
+    {
+        $sum = trim((string) shell_exec('printf %s ' . escapeshellarg($this->root . '/' . $project) . ' | cksum | cut -d" " -f1'));
+
+        return $this->root . '/home/.semitexa/router/stopped/' . $sum;
     }
 
     private function entry(string $domain, string $project, int $port): void
@@ -149,17 +188,12 @@ final class RouterRendersFromLabelsTest extends TestCase
         );
     }
 
-    private function ps(string $lines): void
-    {
-        file_put_contents($this->root . '/ps.out', $lines);
-    }
-
     private function domains(): string
     {
         return (string) file_get_contents($this->root . '/home/.semitexa/router/nginx/generated/domains.conf');
     }
 
-    private function runScript(string $calls, string $env = '', string $project = 'shop'): void
+    private function runScript(string $calls, string $project = 'shop'): void
     {
         // The script's own source mode (SEMITEXA_BIN_SOURCE_ONLY): every function
         // and setting, no command run.
@@ -167,7 +201,7 @@ final class RouterRendersFromLabelsTest extends TestCase
             . 'PROJECT_ROOT=' . escapeshellarg($this->root . '/' . $project) . "; cd \"\$PROJECT_ROOT\"\n"
             . $calls . "\n";
         file_put_contents($this->root . '/harness.sh', $harness);
-        exec($env . ' PATH=' . escapeshellarg($this->root . '/stub') . ':/usr/bin:/bin HOME=' . escapeshellarg($this->root . '/home') . ' SEMITEXA_HOME= sh ' . escapeshellarg($this->root . '/harness.sh') . ' 2>&1', $output, $status);
+        exec('PATH=' . escapeshellarg($this->root . '/stub') . ':/usr/bin:/bin HOME=' . escapeshellarg($this->root . '/home') . ' SEMITEXA_HOME= sh ' . escapeshellarg($this->root . '/harness.sh') . ' 2>&1', $output, $status);
         self::assertSame(0, $status, implode("\n", $output));
     }
 }
