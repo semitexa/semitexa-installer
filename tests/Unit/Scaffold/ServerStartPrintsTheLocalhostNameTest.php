@@ -33,6 +33,7 @@ final class ServerStartPrintsTheLocalhostNameTest extends TestCase
         // Review: under a UTF-8 locale GNU sed let accented letters through. With
         // LC_ALL=C every byte outside the class is a dash (é is two); a sed that
         // reads characters gives one dash per letter, and fails this case.
+        yield 'a newline in the directory name' => ['', "/work/my\nshop", 'http://my-shop.localhost:9507'];
         yield 'non-ASCII letters, under a UTF-8 locale' => ['Café_é1', '/work/x', 'http://caf-----1.localhost:9507'];
         yield 'longer than a DNS label' => [str_repeat('a', 70), '/work/x', 'http://' . str_repeat('a', 63) . '.localhost:9507'];
         yield 'a cut that would end in a dash' => [str_repeat('a', 62) . '-b', '/work/x', 'http://' . str_repeat('a', 62) . '.localhost:9507'];

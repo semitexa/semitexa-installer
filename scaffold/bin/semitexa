@@ -3575,9 +3575,11 @@ project_localhost_url() {
     else
         _plu="${COMPOSE_PROJECT_NAME:-}"
     fi
-    # LC_ALL=C: under a UTF-8 locale [^a-z0-9-] lets accented letters through,
-    # and cut counts characters, not the bytes a DNS label is limited to.
-    _plu="$(printf '%s' "${_plu:-$(basename "$PROJECT_ROOT")}" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | LC_ALL=C cut -c1-63 | LC_ALL=C sed 's/-*$//')"
+    # LC_ALL=C: under a UTF-8 locale a class lets accented letters through, and
+    # cut counts characters, not the bytes a DNS label is limited to. tr -c
+    # turns every other byte into a dash, a newline in a directory name too,
+    # so sed and cut see one line (review, installer#150).
+    _plu="$(printf '%s' "${_plu:-$(basename "$PROJECT_ROOT")}" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -c 'a-z0-9-' '-' | LC_ALL=C sed 's/^-*//; s/-*$//' | LC_ALL=C cut -c1-63 | LC_ALL=C sed 's/-*$//')"
     printf 'http://%s.localhost:%s' "${_plu:-app}" "$1"
 }
 
