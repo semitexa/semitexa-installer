@@ -107,10 +107,14 @@ final class RouterContainerRouteTest extends TestCase
     {
         $stub = (string) file_get_contents($this->root . '/stub/docker');
         file_put_contents($this->root . '/stub/docker', str_replace('echo caddy:2.10.2-alpine', 'echo nginx:1.31.10-alpine', $stub));
-        $this->runScript('router_reload_proxy');
+        $this->runScript('router_reload_proxy 2>&1 | tee ' . escapeshellarg($this->root . '/said-nginx'));
         $calls = (string) file_get_contents($this->log);
         self::assertStringContainsString("inspect -f {{.Config.Image}} semitexa-router-proxy\n", $calls, 'the image was asked');
         self::assertStringNotContainsString('exec ', $calls, 'nothing sent to an nginx router');
+        // Said, with what moves it (Fable review): a stop's domain stays routed until then.
+        $said = (string) file_get_contents($this->root . '/said-nginx');
+        self::assertStringContainsString('The shared router runs nginx:1.31.10-alpine', $said);
+        self::assertStringContainsString('bin/semitexa local-router:restart moves it to Caddy', $said);
 
         file_put_contents($this->root . '/stub/docker', str_replace("'exec semitexa-router-proxy caddy validate '*) exit 0 ;;", "'exec semitexa-router-proxy caddy validate '*) exit 1 ;;", $stub));
         unlink($this->log);
@@ -119,6 +123,29 @@ final class RouterContainerRouteTest extends TestCase
         self::assertStringContainsString('exec semitexa-router-proxy caddy validate ', $calls, 'the config was validated');
         self::assertStringNotContainsString('caddy reload', $calls);
         self::assertStringContainsString('refused the new config (caddy validate)', (string) file_get_contents($this->root . '/said'));
+    }
+
+    /**
+     * Fable review, tk-router-caddy-instead-of-nginx: the main Caddyfile and
+     * the compose file name the same paths. A rename on one side alone left a
+     * router that loads no domain, or none at all, with every test green.
+     */
+    #[Test]
+    public function the_caddyfile_imports_the_domains_the_compose_file_mounts(): void
+    {
+        $this->entry('shop.test', '');
+        $this->runScript('router_generate_proxy_config; router_generate_compose');
+        $main = (string) file_get_contents($this->root . '/home/.semitexa/router/caddy/Caddyfile');
+        $compose = (string) file_get_contents($this->root . '/home/.semitexa/router/docker-compose.yml');
+        $dir = $this->root . '/home/.semitexa/router/caddy';
+
+        self::assertStringContainsString("\nimport /etc/caddy/domains.caddy\n", $main, 'the domains are imported, at the start of a line');
+        self::assertStringContainsString("- {$dir}/Caddyfile:/etc/caddy/Caddyfile:ro\n", $compose);
+        self::assertStringContainsString("- {$dir}/domains.caddy:/etc/caddy/domains.caddy:ro\n", $compose);
+        self::assertStringContainsString("\tauto_https off\n", $main, 'plain http: a .test name gets no certificate');
+        self::assertStringContainsString(":80 {\n\trespond \"Semitexa local router: domain is not registered or its upstream is unavailable.\" 404\n}", $main);
+        self::assertStringContainsString("- \"127.0.0.1:80:80\"\n", $compose, 'this machine only');
+        self::assertStringContainsString('http://shop.test {', $this->domains());
     }
 
     #[Test]

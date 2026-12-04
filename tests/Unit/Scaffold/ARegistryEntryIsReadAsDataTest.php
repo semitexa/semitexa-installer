@@ -277,6 +277,33 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
         self::assertStringNotContainsString('08080', $proxy);
     }
 
+    /**
+     * Fable review, tk-router-caddy-instead-of-nginx: Caddy refuses a whole
+     * config that defines one site twice (nginx took the first), so a copied
+     * entry file took every domain down. The second is left out, said.
+     */
+    #[Test]
+    public function a_domain_two_entries_name_is_routed_once(): void
+    {
+        file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\n");
+        file_put_contents($this->tmp . '/domains/shop.test.copy.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9556\n");
+        file_put_contents($this->tmp . '/domains/blog.test.env', "DOMAIN=blog.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9600\n");
+
+        $out = $this->shell(
+            ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
+                . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
+                . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf' . "\n"
+                . 'router_generate_proxy_config; echo "status=$?"',
+        );
+
+        self::assertSame(['WARN Left out of the local router: shop.test.env names shop.test, which another entry already routes.', 'status=0'], $out);
+        $proxy = (string) file_get_contents($this->tmp . '/domains.conf');
+        self::assertSame(1, substr_count($proxy, 'http://shop.test {'), $proxy);
+        self::assertStringContainsString("http://shop.test {\n\treverse_proxy host.docker.internal:9556 {", $proxy, 'the first in the order the router reads them');
+        self::assertStringContainsString('http://blog.test {', $proxy, 'the others still routed');
+    }
+
     /** Review, update#113: the loader takes a carriage return at a line's end for a CRLF ending, so such a root would not match itself. */
     #[Test]
     public function a_root_ending_in_a_carriage_return_is_not_recorded(): void

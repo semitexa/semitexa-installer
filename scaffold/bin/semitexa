@@ -1966,11 +1966,19 @@ router_ensure_loopback_network() {
 
 # Loads the rendered config only when Caddy accepts it: a bad render leaves
 # the working one in place instead of a router that no longer starts. A router
-# an older scaffold started on nginx has no caddy in it: it is left as it is
-# until a start moves it to this project's pin (router_refresh_image).
+# an older scaffold started on nginx has no caddy in it: it keeps the routes it
+# had, said, until a start moves it to this project's pin (router_refresh_image;
+# Fable review, tk-router-caddy-instead-of-nginx).
 router_reload_proxy() {
     _rlp_image="$(docker inspect -f '{{.Config.Image}}' semitexa-router-proxy 2>/dev/null)" || return 0
-    case "$_rlp_image" in caddy:*) ;; *) return 0 ;; esac
+    [ -n "$_rlp_image" ] || return 0
+    case "$_rlp_image" in
+        caddy:*) ;;
+        *)
+            warn "The shared router runs $_rlp_image, which an older bin/semitexa started: it keeps the routes it had until bin/semitexa local-router:restart moves it to Caddy. Run bin/semitexa update in every project on this machine, or another project's start may move it back."
+            return 0
+            ;;
+    esac
     if docker exec semitexa-router-proxy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
         docker exec semitexa-router-proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || true
     else
@@ -2013,6 +2021,10 @@ EOF
 
     { printf '' > "$_rn_domains"; } 2>/dev/null || _rn_ok=0
     _router_nets="$(router_proxy_networks)"
+    # Domains already given a site block: Caddy refuses a whole config that
+    # defines one site twice, where nginx took the first (Fable review,
+    # tk-router-caddy-instead-of-nginx). A copied entry file can hold one.
+    _rn_seen=' '
     for _entry in "$ROUTER_REGISTRY_DIR"/*.env; do
         [ -f "$_entry" ] || continue
         DOMAIN='' PROJECT_ROOT='' COMPOSE_PROJECT_NAME='' UPSTREAM_HOST='' UPSTREAM_PORT='' MODE='' UPDATED_AT=''
@@ -2049,6 +2061,14 @@ EOF
             && printf '%s\n' "$_router_nets" | grep -Fx -- "$UPSTREAM_NETWORK" >/dev/null 2>&1; then
             _upstream="$UPSTREAM_CONTAINER:$UPSTREAM_CONTAINER_PORT"
         fi
+        _rn_key="$(printf '%s' "$DOMAIN" | tr '[:upper:]' '[:lower:]')"
+        case "$_rn_seen" in
+            *" $_rn_key "*)
+                warn "Left out of the local router: ${_entry##*/} names $DOMAIN, which another entry already routes."
+                continue
+                ;;
+        esac
+        _rn_seen="$_rn_seen$_rn_key "
         router_proxy_site_block "$DOMAIN" "$_upstream" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
     done
     PROJECT_ROOT="$_saved_project_root"
