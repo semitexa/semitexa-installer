@@ -3559,6 +3559,30 @@ server_start_wait_for_app() {
     return 1
 }
 
+# The direct URL a browser on this machine opens: http://<project>.localhost:<port>.
+# Browsers resolve *.localhost to loopback themselves, and the dev surfaces
+# (Observatory, Explorer, Workbench) refuse a bare localhost from the Docker
+# gateway, which is what a same-host proxy's upstream is called (core
+# ThisMachine, tk-dev-surfaces-behind-a-proxy-without-xff). The label is the
+# project name Compose runs under, as one DNS label. env_export_compose_context
+# exports .env's COMPOSE_PROJECT_NAME over the caller's in run_compose's
+# subshell, even an empty one, and Compose then falls back to the directory.
+# So: the file's value when the file names the key, else the caller's, and
+# the directory when either is empty.
+project_localhost_url() {
+    if env_merged_lines 2>/dev/null | grep -qE '^[[:space:]]*COMPOSE_PROJECT_NAME[[:space:]]*='; then
+        _plu="$(env_val COMPOSE_PROJECT_NAME "")"
+    else
+        _plu="${COMPOSE_PROJECT_NAME:-}"
+    fi
+    # LC_ALL=C: under a UTF-8 locale a class lets accented letters through, and
+    # cut counts characters, not the bytes a DNS label is limited to. tr -c
+    # turns every other byte into a dash, a newline in a directory name too,
+    # so sed and cut see one line (review, installer#150).
+    _plu="$(printf '%s' "${_plu:-$(basename "$PROJECT_ROOT")}" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -c 'a-z0-9-' '-' | LC_ALL=C sed 's/^-*//; s/-*$//' | LC_ALL=C cut -c1-63 | LC_ALL=C sed 's/-*$//')"
+    printf 'http://%s.localhost:%s' "${_plu:-app}" "$1"
+}
+
 cmd_server_start() {
     printf "\n%s%s Semitexa — Starting Environment %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
 
@@ -3657,16 +3681,17 @@ cmd_server_start() {
     success "Semitexa environment started!"
 
     # Show project-specific URLs. Shared-router (.test) domains take priority;
-    # fall back to http://localhost:<port> when no domains are registered.
+    # fall back to http://<project>.localhost:<port> when no domains are registered.
+    _direct="$(project_localhost_url "$_port")"
     if project_has_shared_domains; then
         info "App URLs:"
         router_list_project_domains | while IFS= read -r _dom; do
             [ -n "$_dom" ] || continue
             printf "          ${C_GREEN}http://%s${C_RESET}\n" "$_dom"
         done
-        printf "          ${C_CYAN}http://localhost:%s${C_RESET} (direct)\n" "$_port"
+        printf "          ${C_CYAN}%s${C_RESET} (direct)\n" "$_direct"
     else
-        info "App:  ${C_GREEN}http://localhost:${_port}${C_RESET}"
+        info "App:  ${C_GREEN}${_direct}${C_RESET}"
     fi
     info "Logs: docker compose logs -f"
     info "Stop: bin/semitexa server:stop"
