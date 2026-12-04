@@ -73,10 +73,10 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
         file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\r\nPROJECT_ROOT=/home/dev/shop\r\nUPSTREAM_HOST=host.docker.internal\r\nUPSTREAM_PORT=09555\r\n");
         file_put_contents($this->tmp . '/domains/other.test.env', "DOMAIN=other.test\nPROJECT_ROOT=/home/dev/other\nUPSTREAM_PORT=9600\n");
 
-        $out = $this->shell(['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_attach_project'],
+        $out = $this->shell(['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_stopped_mark', 'router_unmark_stopped', 'router_render_and_reload_locked', 'router_attach_project'],
             'project_has_shared_domains() { return 0; }; compose_bin() { echo compose_stub; }; compose_args() { :; }; compose_stub() { echo cid-1; }' . "\n"
             . 'docker() { case "$*" in *semitexa-router-proxy*) return 0 ;; *".Name"*) echo /shop-app-1 ;; *com.docker.compose.project*) echo shop ;; *Networks*) echo shop_default ;; esac; }' . "\n"
-            . 'router_connect_proxy() { :; }; router_proxy_networks() { echo shop_default; }; env_val() { printf 8080; }; router_mode_get() { printf shared; }' . "\n"
+            . 'router_connect_proxy() { :; }; router_proxy_networks() { echo shop_default; }; env_val() { printf 8080; }; router_mode_get() { printf shared; }; router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }' . "\n"
             . 'router_registry_write_entry() { printf "WRITE %s\n" "$*"; }; router_generate_nginx_config() { :; }; router_reload_proxy() { :; }' . "\n"
             . 'PROJECT_ROOT=/home/dev/shop; router_attach_project; printf "root=%s\n" "$PROJECT_ROOT"');
 
@@ -302,10 +302,10 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
     {
         file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\nPROJECT_ROOT=/home/dev/shop\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\n");
 
-        $out = $this->shell(['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_attach_project'],
+        $out = $this->shell(['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_stopped_mark', 'router_unmark_stopped', 'router_render_and_reload_locked', 'router_attach_project'],
             'project_has_shared_domains() { return 0; }; compose_bin() { echo compose_stub; }; compose_args() { :; }; compose_stub() { echo cid-1; }' . "\n"
             . 'docker() { case "$*" in *semitexa-router-proxy*) return 0 ;; *".Name"*) echo /shop-app-1 ;; *com.docker.compose.project*) echo shop ;; *Networks*) echo shop_default ;; esac; }' . "\n"
-            . 'router_connect_proxy() { :; }; router_proxy_networks() { echo shop_default; }; env_val() { printf 8080; }; router_mode_get() { printf shared; }' . "\n"
+            . 'router_connect_proxy() { :; }; router_proxy_networks() { echo shop_default; }; env_val() { printf 8080; }; router_mode_get() { printf shared; }; router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }' . "\n"
             . 'router_registry_write_entry() { printf "ERROR Could not write the local router\047s entry for %s; the one before is kept.\n" "$1"; return 1; }' . "\n"
             . 'router_generate_nginx_config() { echo rendered; }; router_reload_proxy() { echo reloaded; }' . "\n"
             . 'PROJECT_ROOT=/home/dev/shop; ( set -e; router_attach_project; echo "went on" )');
