@@ -181,6 +181,29 @@ final class RouterContainerRouteTest extends TestCase
         self::assertSame(['Caddyfile', 'domains.caddy'], array_values(array_diff(scandir($this->root . '/home/.semitexa/router/caddy') ?: [], ['.', '..'])), 'nothing left beside them');
     }
 
+    /** Review, installer#152: a running Caddy that could not take the candidate has not validated it. */
+    #[Test]
+    public function a_candidate_the_running_caddy_cannot_take_leaves_the_files_as_they_were(): void
+    {
+        $this->entry('shop.test', '');
+        $this->runScript('router_generate_proxy_config');
+        $before = $this->domains();
+        self::assertStringContainsString('http://shop.test {', $before);
+
+        $stub = (string) file_get_contents($this->root . '/stub/docker');
+        file_put_contents($this->root . '/stub/docker', str_replace(
+            "  'compose version') exit 0 ;;",
+            "  'compose version') exit 0 ;;\n              'inspect -f {{.State.Running}} {{.Config.Image}} semitexa-router-proxy') echo 'true caddy:2.10.2-alpine' ;;\n              *'cat > /tmp/semitexa-domains.caddy'*) cat > /dev/null; echo copy >> '{$this->root}/asked'; exit 1 ;;\n              *'caddy validate --config /tmp/semitexa-Caddyfile'*) cat > /dev/null; echo validate >> '{$this->root}/asked'; exit 0 ;;",
+            $stub,
+        ));
+        $this->entry('blog.test', '', '/elsewhere/blog', 9600);
+        $this->runScript('if router_generate_proxy_config 2> /dev/null; then echo installed; else echo kept; fi > ' . escapeshellarg($this->root . '/status'));
+
+        self::assertSame("copy\n", (string) file_get_contents($this->root . '/asked'), 'the copy was tried, and nothing validated after it failed');
+        self::assertSame("kept\n", (string) file_get_contents($this->root . '/status'));
+        self::assertSame($before, $this->domains(), 'the routes before are left in place');
+    }
+
     #[Test]
     public function a_rewrite_before_the_app_is_up_keeps_the_route_of_its_own_project_only(): void
     {
