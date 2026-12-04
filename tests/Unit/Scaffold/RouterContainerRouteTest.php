@@ -29,7 +29,7 @@ final class RouterContainerRouteTest extends TestCase
     {
         $this->root = sys_get_temp_dir() . '/semitexa-router-route-' . bin2hex(random_bytes(4));
         mkdir($this->root . '/home/.semitexa/router/registry/domains', 0755, true);
-        mkdir($this->root . '/home/.semitexa/router/nginx/generated', 0755, true);
+        mkdir($this->root . '/home/.semitexa/router/caddy', 0755, true);
         mkdir($this->root . '/project', 0755, true);
         mkdir($this->root . '/stub', 0755, true);
         file_put_contents($this->root . '/project/.env', "SWOOLE_PORT=9507\n");
@@ -48,7 +48,8 @@ final class RouterContainerRouteTest extends TestCase
               *'com.docker.compose.project'*' cid-shop') echo shop ;;
               *'.NetworkSettings.Networks'*' cid-shop') printf 'shop_default\\n\\n' ;;
               *'.NetworkSettings.Networks'*' semitexa-router-proxy') printf 'router_default\\nshop_default\\n\\n' ;;
-              'exec semitexa-router-proxy nginx -t') exit 0 ;;
+              'inspect -f {{.Config.Image}} semitexa-router-proxy') echo caddy:2.10.2-alpine ;;
+              'exec semitexa-router-proxy caddy validate '*) exit 0 ;;
             esac
             exit 0
             SH);
@@ -69,12 +70,12 @@ final class RouterContainerRouteTest extends TestCase
         // An entry an older bin/semitexa wrote.
         $this->entry('old.test', '', '/elsewhere/old', 9700);
 
-        $this->runScript('router_generate_nginx_config');
+        $this->runScript('router_generate_proxy_config');
         $conf = $this->domains();
 
-        self::assertStringContainsString("server_name shop.test;\n\n    location / {\n        resolver 127.0.0.11 valid=5s ipv6=off;\n        set \$semitexa_upstream shop-app-1;\n        proxy_pass http://\$semitexa_upstream:9507;", $conf);
-        self::assertStringContainsString("server_name blog.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9600;", $conf);
-        self::assertStringContainsString("server_name old.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9700;", $conf);
+        self::assertStringContainsString("http://shop.test {\n\treverse_proxy shop-app-1:9507 {", $conf);
+        self::assertStringContainsString("http://blog.test {\n\treverse_proxy host.docker.internal:9600 {", $conf);
+        self::assertStringContainsString("http://old.test {\n\treverse_proxy host.docker.internal:9700 {", $conf);
     }
 
     #[Test]
@@ -90,9 +91,117 @@ final class RouterContainerRouteTest extends TestCase
         self::assertStringContainsString("UPSTREAM_CONTAINER=shop-app-1\nUPSTREAM_NETWORK=shop_default\nUPSTREAM_CONTAINER_PORT=9507\n", $entry);
         // What an older renderer and the port checks read is left as it was.
         self::assertStringContainsString("UPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9507\n", $entry);
-        self::assertStringContainsString('set $semitexa_upstream shop-app-1;', $this->domains());
-        // Reloaded only after nginx accepted the config.
-        self::assertMatchesRegularExpression('/exec semitexa-router-proxy nginx -t\nexec semitexa-router-proxy nginx -s reload\n/', $calls);
+        self::assertStringContainsString('reverse_proxy shop-app-1:9507 {', $this->domains());
+        // Reloaded only after Caddy accepted the config.
+        self::assertStringContainsString("exec semitexa-router-proxy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile\nexec semitexa-router-proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile\n", $calls);
+    }
+
+    /**
+     * tk-router-caddy-instead-of-nginx: a router an older scaffold started
+     * still runs nginx, which has no caddy to exec. Its config is left as it
+     * was until a start moves it to the Caddy pin (router_refresh_image); a
+     * config Caddy refuses is never reloaded.
+     */
+    #[Test]
+    public function the_reload_asks_only_a_caddy_router_and_only_after_it_validated(): void
+    {
+        $stub = (string) file_get_contents($this->root . '/stub/docker');
+        file_put_contents($this->root . '/stub/docker', str_replace('echo caddy:2.10.2-alpine', 'echo nginx:1.31.10-alpine', $stub));
+        $this->runScript('router_reload_proxy 2>&1 | tee ' . escapeshellarg($this->root . '/said-nginx'));
+        $calls = (string) file_get_contents($this->log);
+        self::assertStringContainsString("inspect -f {{.Config.Image}} semitexa-router-proxy\n", $calls, 'the image was asked');
+        self::assertStringNotContainsString('exec ', $calls, 'nothing sent to an nginx router');
+        // Said, with what moves it (Fable review): a stop's domain stays routed until then.
+        $said = (string) file_get_contents($this->root . '/said-nginx');
+        self::assertStringContainsString('The shared router runs nginx:1.31.10-alpine', $said);
+        self::assertStringContainsString('bin/semitexa local-router:restart moves it to Caddy', $said);
+
+        file_put_contents($this->root . '/stub/docker', str_replace("'exec semitexa-router-proxy caddy validate '*) exit 0 ;;", "'exec semitexa-router-proxy caddy validate '*) exit 1 ;;", $stub));
+        unlink($this->log);
+        $this->runScript('router_reload_proxy 2>&1 | tee ' . escapeshellarg($this->root . '/said'));
+        $calls = (string) file_get_contents($this->log);
+        self::assertStringContainsString('exec semitexa-router-proxy caddy validate ', $calls, 'the config was validated');
+        self::assertStringNotContainsString('caddy reload', $calls);
+        self::assertStringContainsString('refused the new config (caddy validate)', (string) file_get_contents($this->root . '/said'));
+    }
+
+    /**
+     * Fable review, tk-router-caddy-instead-of-nginx: the main Caddyfile and
+     * the compose file name the same paths. A rename on one side alone left a
+     * router that loads no domain, or none at all, with every test green.
+     */
+    #[Test]
+    public function the_caddyfile_imports_the_domains_the_compose_file_mounts(): void
+    {
+        $this->entry('shop.test', '');
+        $this->runScript('router_generate_proxy_config; router_generate_compose');
+        $main = (string) file_get_contents($this->root . '/home/.semitexa/router/caddy/Caddyfile');
+        $compose = (string) file_get_contents($this->root . '/home/.semitexa/router/docker-compose.yml');
+        $dir = $this->root . '/home/.semitexa/router/caddy';
+
+        self::assertStringContainsString("\nimport /etc/caddy/domains.caddy\n", $main, 'the domains are imported, at the start of a line');
+        self::assertStringContainsString("- {$dir}/Caddyfile:/etc/caddy/Caddyfile:ro\n", $compose);
+        self::assertStringContainsString("- {$dir}/domains.caddy:/etc/caddy/domains.caddy:ro\n", $compose);
+        self::assertStringContainsString("\tauto_https off\n", $main, 'plain http: a .test name gets no certificate');
+        self::assertStringContainsString(":80 {\n\trespond \"Semitexa local router: domain is not registered or its upstream is unavailable.\" 404\n}", $main);
+        self::assertStringContainsString("- \"127.0.0.1:80:80\"\n", $compose, 'this machine only');
+        self::assertStringContainsString('http://shop.test {', $this->domains());
+        // Caddy adds Via: 1.1 Caddy to the request, nginx added none, and the app
+        // refuses a dev surface to a request through another proxy (core ThisMachine).
+        self::assertStringContainsString("\treverse_proxy host.docker.internal:9507 {\n\t\theader_up X-Forwarded-For {client_ip}\n\t\theader_up -Via\n", $this->domains());
+    }
+
+    /**
+     * CodeRabbit, installer#152: a config Caddy refuses was put in place
+     * before the reload validated it, and the next start of the router
+     * loaded it and routed nothing. The running Caddy is asked first; a
+     * refused pair leaves the files as they were.
+     */
+    #[Test]
+    public function a_render_the_running_caddy_refuses_leaves_the_files_as_they_were(): void
+    {
+        $this->entry('shop.test', '');
+        $this->runScript('router_generate_proxy_config');
+        $before = $this->domains();
+        self::assertStringContainsString('http://shop.test {', $before);
+
+        $stub = (string) file_get_contents($this->root . '/stub/docker');
+        file_put_contents($this->root . '/stub/docker', str_replace(
+            "  'compose version') exit 0 ;;",
+            "  'compose version') exit 0 ;;\n              'inspect -f {{.State.Running}} {{.Config.Image}} semitexa-router-proxy') echo 'true caddy:2.10.2-alpine' ;;\n              *'caddy validate --config /tmp/semitexa-Caddyfile'*) cat > /dev/null; exit 1 ;;\n              'exec -i semitexa-router-proxy sh -c '*) cat > '{$this->root}/candidate'; exit 0 ;;",
+            $stub,
+        ));
+        $this->entry('blog.test', '', '/elsewhere/blog', 9600);
+        $this->runScript('if router_generate_proxy_config 2> ' . escapeshellarg($this->root . '/said') . '; then echo installed; else echo kept; fi > ' . escapeshellarg($this->root . '/status'));
+
+        self::assertSame("kept\n", (string) file_get_contents($this->root . '/status'));
+        self::assertStringContainsString('http://blog.test {', (string) file_get_contents($this->root . '/candidate'), 'the new pair was handed to Caddy');
+        self::assertSame($before, $this->domains(), 'the routes before are left in place');
+        self::assertStringContainsString('The shared router refused the config rendered for it', (string) file_get_contents($this->root . '/said'));
+        self::assertSame(['Caddyfile', 'domains.caddy'], array_values(array_diff(scandir($this->root . '/home/.semitexa/router/caddy') ?: [], ['.', '..'])), 'nothing left beside them');
+    }
+
+    /** Review, installer#152: a running Caddy that could not take the candidate has not validated it. */
+    #[Test]
+    public function a_candidate_the_running_caddy_cannot_take_leaves_the_files_as_they_were(): void
+    {
+        $this->entry('shop.test', '');
+        $this->runScript('router_generate_proxy_config');
+        $before = $this->domains();
+        self::assertStringContainsString('http://shop.test {', $before);
+
+        $stub = (string) file_get_contents($this->root . '/stub/docker');
+        file_put_contents($this->root . '/stub/docker', str_replace(
+            "  'compose version') exit 0 ;;",
+            "  'compose version') exit 0 ;;\n              'inspect -f {{.State.Running}} {{.Config.Image}} semitexa-router-proxy') echo 'true caddy:2.10.2-alpine' ;;\n              *'cat > /tmp/semitexa-domains.caddy'*) cat > /dev/null; echo copy >> '{$this->root}/asked'; exit 1 ;;\n              *'caddy validate --config /tmp/semitexa-Caddyfile'*) cat > /dev/null; echo validate >> '{$this->root}/asked'; exit 0 ;;",
+            $stub,
+        ));
+        $this->entry('blog.test', '', '/elsewhere/blog', 9600);
+        $this->runScript('if router_generate_proxy_config 2> /dev/null; then echo installed; else echo kept; fi > ' . escapeshellarg($this->root . '/status'));
+
+        self::assertSame("copy\n", (string) file_get_contents($this->root . '/asked'), 'the copy was tried, and nothing validated after it failed');
+        self::assertSame("kept\n", (string) file_get_contents($this->root . '/status'));
+        self::assertSame($before, $this->domains(), 'the routes before are left in place');
     }
 
     #[Test]
@@ -148,8 +257,8 @@ final class RouterContainerRouteTest extends TestCase
         // Each entry sets COMPOSE_PROJECT_NAME; .env keys are exported, so a later
         // compose call would otherwise run in the last entry's project.
         $this->entry('blog.test', '', '/elsewhere/blog', 9600);
-        $this->runScript("export COMPOSE_PROJECT_NAME=shop\nrouter_generate_nginx_config\n[ \"\$COMPOSE_PROJECT_NAME\" = shop ] || { echo \"clobbered: \$COMPOSE_PROJECT_NAME\"; exit 1; }\nunset COMPOSE_PROJECT_NAME\nrouter_generate_nginx_config\n[ -z \"\${COMPOSE_PROJECT_NAME+x}\" ] || { echo 'set where it was unset'; exit 1; }");
-        self::assertStringContainsString('server_name blog.test;', $this->domains());
+        $this->runScript("export COMPOSE_PROJECT_NAME=shop\nrouter_generate_proxy_config\n[ \"\$COMPOSE_PROJECT_NAME\" = shop ] || { echo \"clobbered: \$COMPOSE_PROJECT_NAME\"; exit 1; }\nunset COMPOSE_PROJECT_NAME\nrouter_generate_proxy_config\n[ -z \"\${COMPOSE_PROJECT_NAME+x}\" ] || { echo 'set where it was unset'; exit 1; }");
+        self::assertStringContainsString('http://blog.test {', $this->domains());
     }
 
     #[Test]
@@ -212,7 +321,7 @@ final class RouterContainerRouteTest extends TestCase
 
     private function domains(): string
     {
-        return (string) file_get_contents($this->root . '/home/.semitexa/router/nginx/generated/domains.conf');
+        return (string) file_get_contents($this->root . '/home/.semitexa/router/caddy/domains.caddy');
     }
 
     private function runScript(string $calls): void

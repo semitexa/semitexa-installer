@@ -172,18 +172,18 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
         file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\nUPSTREAM_CONTAINER=shop-app-1;evil\nUPSTREAM_NETWORK=shop_default\nUPSTREAM_CONTAINER_PORT=9555\n");
         file_put_contents($this->tmp . '/domains/a.test.env', "DOMAIN=a.test; } server { listen 80\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\n");
         file_put_contents($this->tmp . '/domains/b.test.env', "DOMAIN=b.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555; return 302 http://elsewhere\n");
-        // proxy_pass http://:9555 made nginx refuse the whole configuration (Fable's review).
+        // An upstream http://:9555 made nginx refuse the whole configuration (Fable's review).
         file_put_contents($this->tmp . '/domains/c.test.env', "DOMAIN=c.test\nUPSTREAM_PORT=9555\n");
 
         // Both write a heredoc with a closing brace of its own: taken whole, up to the function after them.
-        $renderers = $this->region('router_generate_nginx_config() {', 'router_generate_compose() {');
+        $renderers = $this->region('router_generate_proxy_config() {', 'router_generate_compose() {');
         $out = $this->shell(
             ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
             $renderers . "\n"
                 . 'router_ensure_dirs() { :; }; router_proxy_networks() { printf "shop_default\n"; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
-                . 'ROUTER_NGINX_DEFAULT=' . escapeshellarg($this->tmp . '/default.conf') . '; ROUTER_NGINX_DOMAINS=' . escapeshellarg($this->tmp . '/domains.conf') . "\n"
+                . 'ROUTER_PROXY_MAIN=' . escapeshellarg($this->tmp . '/default.conf') . '; ROUTER_PROXY_DOMAINS=' . escapeshellarg($this->tmp . '/domains.conf') . "\n"
                 . 'ROUTER_DNSMASQ_CONF=' . escapeshellarg($this->tmp . '/dnsmasq.conf') . '; ROUTER_DNS_DOMAINS=' . escapeshellarg($this->tmp . '/dns-domains.conf') . "\n"
-                . 'router_generate_nginx_config; router_generate_dns_config',
+                . 'router_generate_proxy_config; router_generate_dns_config',
         );
 
         self::assertSame([
@@ -191,11 +191,11 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
             'WARN Left out of the local router: b.test.env holds an upstream port that is not one.',
             'WARN Left out of the local router: c.test.env names an upstream host other than host.docker.internal.',
         ], $out);
-        $nginx = (string) file_get_contents($this->tmp . '/domains.conf');
-        self::assertSame(1, substr_count($nginx, 'server_name '), $nginx);
-        self::assertStringContainsString('server_name shop.test;', $nginx);
-        self::assertStringContainsString('proxy_pass http://host.docker.internal:9555;', $nginx, 'a container name that is not one falls back to the host port');
-        self::assertStringNotContainsString('evil', $nginx);
+        $proxy = (string) file_get_contents($this->tmp . '/domains.conf');
+        self::assertSame(1, substr_count($proxy, 'reverse_proxy '), $proxy);
+        self::assertStringContainsString('http://shop.test {', $proxy);
+        self::assertStringContainsString('reverse_proxy host.docker.internal:9555 {', $proxy, 'a container name that is not one falls back to the host port');
+        self::assertStringNotContainsString('evil', $proxy);
         // DNS publishes no entry at all, so no hostile one: one wildcard (tk-router-wildcard-test-dns).
         self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns-domains.conf'));
     }
@@ -212,13 +212,13 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
 
         self::assertSame(['aaa.test'], $this->shell(
             ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
-            $this->region('router_generate_nginx_config() {', 'router_generate_compose() {') . "\n"
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
                 . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { :; }' . "\n"
-                . 'ROUTER_NGINX_DEFAULT=default.conf; ROUTER_NGINX_DOMAINS=domains.conf; ROUTER_DNSMASQ_CONF=dnsmasq.conf; ROUTER_DNS_DOMAINS=dns.conf' . "\n"
-                . '_domain=aaa.test; router_generate_nginx_config && router_generate_dns_config && printf "%s\n" "$_domain"',
+                . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf; ROUTER_DNSMASQ_CONF=dnsmasq.conf; ROUTER_DNS_DOMAINS=dns.conf' . "\n"
+                . '_domain=aaa.test; router_generate_proxy_config && router_generate_dns_config && printf "%s\n" "$_domain"',
         ));
         // Both read the entry: a renderer that returned before it could not clobber anything (review, ultimate#165).
-        self::assertStringContainsString('server_name zzz.test;', (string) file_get_contents($this->tmp . '/domains.conf'));
+        self::assertStringContainsString('http://zzz.test {', (string) file_get_contents($this->tmp . '/domains.conf'));
         self::assertSame("address=/test/127.0.0.1\n", (string) file_get_contents($this->tmp . '/dns.conf'), 'DNS reads no entry: one wildcard');
     }
 
@@ -245,36 +245,94 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
     }
 
     /**
-     * Review, update#113: a port nginx cannot take, in a proxy_pass, made it
+     * Review, update#113: a port nginx could not take, in a proxy_pass, made it
      * refuse the whole configuration. On a container route it hid a good
      * host route.
      */
     #[Test]
-    public function a_port_nginx_cannot_take_leaves_the_route_out_or_falls_back_to_the_host(): void
+    public function a_port_the_proxy_cannot_take_leaves_the_route_out_or_falls_back_to_the_host(): void
     {
         file_put_contents($this->tmp . '/domains/a.test.env', "DOMAIN=a.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=65536\n");
         file_put_contents($this->tmp . '/domains/b.test.env', "DOMAIN=b.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=0\n");
-        // An .env may carry a leading zero into an entry; nginx reads 08080 as 8080 (review, installer#111).
+        // An .env may carry a leading zero into an entry: 08080 is read as 8080 (review, installer#111).
         file_put_contents($this->tmp . '/domains/d.test.env', "DOMAIN=d.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=08080\n");
         file_put_contents($this->tmp . '/domains/c.test.env', "DOMAIN=c.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=8080\nUPSTREAM_CONTAINER=c-app-1\nUPSTREAM_NETWORK=c_default\nUPSTREAM_CONTAINER_PORT=65536\n");
 
         $out = $this->shell(
             ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
-            $this->region('router_generate_nginx_config() {', 'router_generate_compose() {') . "\n"
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
                 . 'router_ensure_dirs() { :; }; router_proxy_networks() { printf "c_default\n"; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
-                . 'ROUTER_NGINX_DEFAULT=default.conf; ROUTER_NGINX_DOMAINS=domains.conf' . "\n"
-                . 'router_generate_nginx_config',
+                . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf' . "\n"
+                . 'router_generate_proxy_config',
         );
 
         self::assertSame([
             'WARN Left out of the local router: a.test.env holds an upstream port that is not one.',
             'WARN Left out of the local router: b.test.env holds an upstream port that is not one.',
         ], $out);
-        $nginx = (string) file_get_contents($this->tmp . '/domains.conf');
-        self::assertSame(2, substr_count($nginx, 'server_name '), $nginx);
-        self::assertSame(2, substr_count($nginx, 'proxy_pass http://host.docker.internal:8080;'), 'the container port that is not one falls back to the host route, and 08080 is 8080');
-        self::assertStringNotContainsString('65536', $nginx);
-        self::assertStringNotContainsString('08080', $nginx);
+        $proxy = (string) file_get_contents($this->tmp . '/domains.conf');
+        self::assertSame(2, substr_count($proxy, 'reverse_proxy '), $proxy);
+        self::assertSame(2, substr_count($proxy, 'reverse_proxy host.docker.internal:8080 {'), 'the container port that is not one falls back to the host route, and 08080 is 8080');
+        self::assertStringNotContainsString('65536', $proxy);
+        self::assertStringNotContainsString('08080', $proxy);
+    }
+
+    /**
+     * Fable review, tk-router-caddy-instead-of-nginx: Caddy refuses a whole
+     * config that defines one site twice (nginx took the first), so a copied
+     * entry file took every domain down. The second is left out, said.
+     */
+    #[Test]
+    public function a_domain_two_entries_name_is_routed_once(): void
+    {
+        file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\n");
+        file_put_contents($this->tmp . '/domains/shop.test.copy.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9556\n");
+        file_put_contents($this->tmp . '/domains/blog.test.env', "DOMAIN=blog.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9600\n");
+
+        $out = $this->shell(
+            ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
+                . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
+                . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf' . "\n"
+                . 'router_generate_proxy_config; echo "status=$?"',
+        );
+
+        self::assertSame(['WARN Left out of the local router: shop.test.env names shop.test, which another entry already routes.', 'status=0'], $out);
+        $proxy = (string) file_get_contents($this->tmp . '/domains.conf');
+        self::assertSame(1, substr_count($proxy, 'http://shop.test {'), $proxy);
+        self::assertStringContainsString("http://shop.test {\n\treverse_proxy host.docker.internal:9556 {", $proxy, 'the first in the order the router reads them');
+        self::assertStringContainsString('http://blog.test {', $proxy, 'the others still routed');
+    }
+
+    /**
+     * CodeRabbit, installer#152: Caddy decodes a punycode label, and one that
+     * does not decode (xn--0) made it refuse the whole config. Measured on
+     * caddy:2.10.2-alpine: only such labels; ab--c, -a, a..b it takes.
+     */
+    #[Test]
+    public function a_punycode_label_is_not_admitted(): void
+    {
+        file_put_contents($this->tmp . '/domains/xn--0.test.env', "DOMAIN=xn--0.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9555\n");
+        file_put_contents($this->tmp . '/domains/shop.test.env', "DOMAIN=shop.test\nUPSTREAM_HOST=host.docker.internal\nUPSTREAM_PORT=9556\n");
+
+        $out = $this->shell(
+            ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
+                . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
+                . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf' . "\n"
+                . 'router_generate_proxy_config; echo "status=$?"' . "\n"
+                . 'for d in xn--0.test XN--0.test a.xn--0.test xn--80ak6aa92e.test ab--c.test a-b.test; do router_validate_domain "$d" && echo "takes $d" || echo "refuses $d"; done',
+        );
+
+        self::assertSame([
+            'WARN Left out of the local router: xn--0.test.env does not name a .test domain.',
+            'status=0',
+            'refuses xn--0.test', 'refuses XN--0.test', 'refuses a.xn--0.test', 'refuses xn--80ak6aa92e.test',
+            'takes ab--c.test', 'takes a-b.test',
+        ], $out);
+        $proxy = (string) file_get_contents($this->tmp . '/domains.conf');
+        self::assertStringContainsString('http://shop.test {', $proxy);
+        self::assertStringNotContainsString('xn--', $proxy);
     }
 
     /** Review, update#113: the loader takes a carriage return at a line's end for a CRLF ending, so such a root would not match itself. */
@@ -312,19 +370,19 @@ final class ARegistryEntryIsReadAsDataTest extends TestCase
     public function rendering_the_router_leaves_the_compose_project_as_it_was(): void
     {
         file_put_contents($this->tmp . '/domains/demo.test.env', "DOMAIN=demo.test\r\nCOMPOSE_PROJECT_NAME=demo\r\nUPSTREAM_HOST=host.docker.internal\r\nUPSTREAM_PORT=9555\r\n");
-        $render = $this->region('router_generate_nginx_config() {', 'router_generate_compose() {') . "\n"
+        $render = $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
             . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { :; }' . "\n"
-            . 'ROUTER_NGINX_DEFAULT=default.conf; ROUTER_NGINX_DOMAINS=domains.conf; ROUTER_DNSMASQ_CONF=dnsmasq.conf; ROUTER_DNS_DOMAINS=dns.conf' . "\n";
+            . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf; ROUTER_DNSMASQ_CONF=dnsmasq.conf; ROUTER_DNS_DOMAINS=dns.conf' . "\n";
         $functions = ['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'];
 
         // Read from a child shell, as docker compose reads it: a renderer that put the value back without export would fail this (review, ultimate#165).
-        self::assertSame(['router'], $this->shell($functions, $render . 'export COMPOSE_PROJECT_NAME=router; router_generate_nginx_config && router_generate_dns_config && sh -c \'printf "%s\\n" "${COMPOSE_PROJECT_NAME-unset}"\''));
+        self::assertSame(['router'], $this->shell($functions, $render . 'export COMPOSE_PROJECT_NAME=router; router_generate_proxy_config && router_generate_dns_config && sh -c \'printf "%s\\n" "${COMPOSE_PROJECT_NAME-unset}"\''));
         // That run read the entry: a renderer that returned early could not have changed anything (review, ultimate#166).
-        self::assertStringContainsString('server_name demo.test;', (string) file_get_contents($this->tmp . '/domains.conf'));
+        self::assertStringContainsString('http://demo.test {', (string) file_get_contents($this->tmp . '/domains.conf'));
         self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'));
         unlink($this->tmp . '/domains.conf');
         unlink($this->tmp . '/dns.conf');
-        self::assertSame(['unset'], $this->shell($functions, $render . 'unset COMPOSE_PROJECT_NAME; router_generate_nginx_config && router_generate_dns_config && printf "%s\n" "${COMPOSE_PROJECT_NAME-unset}"'));
+        self::assertSame(['unset'], $this->shell($functions, $render . 'unset COMPOSE_PROJECT_NAME; router_generate_proxy_config && router_generate_dns_config && printf "%s\n" "${COMPOSE_PROJECT_NAME-unset}"'));
         self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'), 'one wildcard');
     }
 

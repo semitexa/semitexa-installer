@@ -518,15 +518,19 @@ ROUTER_ROOT="$SEMITEXA_HOME/router"
 ROUTER_COMPOSE="$ROUTER_ROOT/docker-compose.yml"
 ROUTER_MODE_FILE="$ROUTER_ROOT/mode"
 ROUTER_REGISTRY_DIR="$ROUTER_ROOT/registry/domains"
-ROUTER_NGINX_DIR="$ROUTER_ROOT/nginx/generated"
+# Caddy's config (tk-router-caddy-instead-of-nginx): the Caddyfile holds the
+# global options and the answer for a domain nobody registered, and imports
+# domains.caddy, a site block per domain. An older scaffold renders its nginx
+# files under nginx/generated, which this one leaves alone.
+ROUTER_PROXY_DIR="$ROUTER_ROOT/caddy"
 ROUTER_DNS_DIR="$ROUTER_ROOT/dns/generated"
-ROUTER_NGINX_DEFAULT="$ROUTER_NGINX_DIR/default.conf"
-ROUTER_NGINX_DOMAINS="$ROUTER_NGINX_DIR/domains.conf"
+ROUTER_PROXY_MAIN="$ROUTER_PROXY_DIR/Caddyfile"
+ROUTER_PROXY_DOMAINS="$ROUTER_PROXY_DIR/domains.caddy"
 ROUTER_DNSMASQ_CONF="$ROUTER_DNS_DIR/dnsmasq.conf"
 ROUTER_DNS_DOMAINS="$ROUTER_DNS_DIR/domains.conf"
 
 router_ensure_dirs() {
-    mkdir -p "$ROUTER_ROOT" "$ROUTER_REGISTRY_DIR" "$ROUTER_NGINX_DIR" "$ROUTER_DNS_DIR"
+    mkdir -p "$ROUTER_ROOT" "$ROUTER_REGISTRY_DIR" "$ROUTER_PROXY_DIR" "$ROUTER_DNS_DIR"
 }
 
 router_entry_key() {
@@ -572,6 +576,12 @@ router_validate_domain() {
     [ -n "$_vd_label" ] || return 1
     case "$_vd_label" in
         *[!a-z0-9.-]*|-*|*-) return 1 ;;
+    esac
+    # A punycode label (xn--): Caddy decodes it, and one that does not decode
+    # made it refuse the whole config, every domain with it (CodeRabbit,
+    # installer#152). A local .test name has no need of one.
+    case ".$_vd_label" in
+        *.xn--*) return 1 ;;
     esac
     return 0
 }
@@ -730,7 +740,7 @@ registry_entry_load() {
 
 # A value the registries keep is one line: a line break in a project's
 # directory name would write keys of its own into its entry, and a domain or
-# an upstream taken from there would go into the router's nginx configuration
+# an upstream taken from there would go into the router's proxy configuration
 # (Fable's review, tk-registry-entry-with-a-space-runs-a-word).
 # A carriage return counts as a line break: the loader reads one at the end
 # of a line as a CRLF ending, so a root ending in one would not match itself
@@ -744,9 +754,9 @@ registry_value_is_one_line() {
     return 0
 }
 
-# A TCP port as nginx takes one: decimal, 1-65535. One out of range in a
-# proxy_pass made nginx refuse the whole configuration, every other domain with
-# it (review, update#113). Leading zeros are dropped, as nginx reads 08080 as
+# A TCP port as the proxy takes one: decimal, 1-65535. One out of range made
+# the proxy (nginx then) refuse the whole configuration, every other domain
+# with it (review, update#113). Leading zeros are dropped, as 08080 is read as
 # 8080, and an .env may carry one into a domain entry (review, installer#111).
 # Prints the port without them; fails on anything else.
 router_port_normalize() {
@@ -756,12 +766,12 @@ router_port_normalize() {
     printf '%s' "$_pn"
 }
 
-# Whether the router takes a loaded entry's route. nginx and dnsmasq ask the
-# same question, so a domain is never published for a route nginx left out
-# (review, installer#111). The host is the one the writers have only ever
-# written: a literal proxy_pass to a name that does not resolve made nginx
-# refuse the whole configuration (review, installer#111 and update#113).
-# Sets ROUTE_PORT to the port as nginx takes it, or ROUTE_PROBLEM to why not.
+# Whether the router takes a loaded entry's route. The proxy and dnsmasq ask
+# the same question, so a domain is never published for a route the proxy
+# left out (review, installer#111). The host is the one the writers have only
+# ever written: an upstream that does not resolve made nginx refuse the whole
+# configuration (review, installer#111 and update#113).
+# Sets ROUTE_PORT to the port as the proxy takes it, or ROUTE_PROBLEM to why not.
 router_route_admit() {
     ROUTE_PROBLEM='' ROUTE_PORT=''
     if ! router_validate_domain "$DOMAIN"; then
@@ -1442,7 +1452,7 @@ local_app_drop_earlier_ids() {
 }
 
 # Rewrite UPSTREAM_PORT for every domain entry under a project root, regenerate
-# nginx + dnsmasq config, and reload the proxy if it's running.
+# proxy + dnsmasq config, and reload the proxy if it's running.
 router_apply_app_port_to_domains() {
     _project_root_arg="$1"
     _new_port="$2"
@@ -1487,14 +1497,14 @@ router_apply_app_port_to_domains() {
         # is not restarted onto it, and the registration hears that the routes
         # did not follow the port (tk-router-render-failures-are-silent).
         ROUTER_RENDER_CHANGED=0
-        if router_generate_nginx_config; then
+        if router_generate_proxy_config; then
             [ "$ROUTER_RENDER_CHANGED" -eq 0 ] || _changed=1
             router_generate_dns_config || _apply_failed="$_apply_failed (dns)"
             if [ "$_changed" -eq 1 ] && [ -f "$ROUTER_COMPOSE" ]; then
                 router_compose restart proxy >/dev/null 2>&1 || true
             fi
         else
-            _apply_failed="$_apply_failed (nginx)"
+            _apply_failed="$_apply_failed (proxy)"
         fi
     fi
     [ -z "$_apply_failed" ]
@@ -1816,7 +1826,7 @@ router_attach_project() {
         # Read as the router reads it, in a shell of its own: a CRLF entry
         # matched nothing read raw, and its route kept the old container
         # (review, installer#111). Only a domain the router takes, and a host
-        # port as nginx takes it, else the project's own.
+        # port as the proxy takes it, else the project's own.
         _ra_fields="$(PROJECT_ROOT='' DOMAIN='' UPSTREAM_PORT=''
             registry_entry_load "$_ra_entry" && [ "$PROJECT_ROOT" = "$_ra_root" ] && router_validate_domain "$DOMAIN" \
                 && printf '%s %s' "$DOMAIN" "$(router_port_normalize "$UPSTREAM_PORT" || true)")" || continue
@@ -1850,7 +1860,7 @@ router_detach_project() {
     # and under a home such as /Users/John Smith nothing was read (Fable's
     # review, tk-registry-entry-with-a-space-runs-a-word).
     # Each one read as the router reads it, in a shell of its own: an entry
-    # with CRLF line ends matches as nginx sees it, and this PROJECT_ROOT
+    # with CRLF line ends matches as the proxy sees it, and this PROJECT_ROOT
     # stays (review, update#113).
     _rd_root="$PROJECT_ROOT"
     _rd_nets=''
@@ -1960,18 +1970,29 @@ router_ensure_loopback_network() {
     return 0
 }
 
-# Loads the rendered config only when nginx accepts it: a bad render leaves
-# the working one in place instead of a router that no longer starts.
+# Loads the rendered config only when Caddy accepts it: a bad render leaves
+# the working one in place instead of a router that no longer starts. A router
+# an older scaffold started on nginx has no caddy in it: it keeps the routes it
+# had, said, until a start moves it to this project's pin (router_refresh_image;
+# Fable review, tk-router-caddy-instead-of-nginx).
 router_reload_proxy() {
-    docker inspect semitexa-router-proxy >/dev/null 2>&1 || return 0
-    if docker exec semitexa-router-proxy nginx -t >/dev/null 2>&1; then
-        docker exec semitexa-router-proxy nginx -s reload >/dev/null 2>&1 || true
+    _rlp_image="$(docker inspect -f '{{.Config.Image}}' semitexa-router-proxy 2>/dev/null)" || return 0
+    [ -n "$_rlp_image" ] || return 0
+    case "$_rlp_image" in
+        caddy:*) ;;
+        *)
+            warn "The shared router runs $_rlp_image, which an older bin/semitexa started: it keeps the routes it had until bin/semitexa local-router:restart moves it to Caddy. Run bin/semitexa update in every project on this machine, or another project's start may move it back."
+            return 0
+            ;;
+    esac
+    if docker exec semitexa-router-proxy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+        docker exec semitexa-router-proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || true
     else
-        warn "The shared router refused the new config (nginx -t); it keeps the one it had."
+        warn "The shared router refused the new config (caddy validate); it keeps the one it had."
     fi
 }
 
-router_generate_nginx_config() {
+router_generate_proxy_config() {
     router_ensure_dirs
     _saved_project_root="$PROJECT_ROOT"
     # Each entry sets COMPOSE_PROJECT_NAME to its own project's, and .env keys
@@ -1983,22 +2004,33 @@ router_generate_nginx_config() {
     # written: a render that stopped half way (a full disk) left the router a
     # cut config, and the caller went on as if it were whole
     # (tk-router-render-failures-are-silent).
-    _rn_default="$ROUTER_NGINX_DEFAULT.new.$$" _rn_domains="$ROUTER_NGINX_DOMAINS.new.$$" _rn_ok=1
+    _rn_default="$ROUTER_PROXY_MAIN.new.$$" _rn_domains="$ROUTER_PROXY_DOMAINS.new.$$" _rn_ok=1
     cat 2>/dev/null > "$_rn_default" <<'EOF' || _rn_ok=0
-server {
-    listen 80 default_server;
-    server_name _;
+# Rendered by bin/semitexa (the shared local router); written over on every
+# render. Plain http: the names are .test, on this machine only.
+{
+	auto_https off
+	admin localhost:2019
+	# HTTP/2 and 3 need TLS, which a .test name never gets here.
+	servers {
+		protocols h1
+	}
+}
 
-    default_type text/plain;
+import /etc/caddy/domains.caddy
 
-    location / {
-        return 404 "Semitexa local router: domain is not registered or its upstream is unavailable.\n";
-    }
+# A domain no project registered, or one whose project is stopped.
+:80 {
+	respond "Semitexa local router: domain is not registered or its upstream is unavailable." 404
 }
 EOF
 
     { printf '' > "$_rn_domains"; } 2>/dev/null || _rn_ok=0
     _router_nets="$(router_proxy_networks)"
+    # Domains already given a site block: Caddy refuses a whole config that
+    # defines one site twice, where nginx took the first (Fable review,
+    # tk-router-caddy-instead-of-nginx). A copied entry file can hold one.
+    _rn_seen=' '
     for _entry in "$ROUTER_REGISTRY_DIR"/*.env; do
         [ -f "$_entry" ] || continue
         DOMAIN='' PROJECT_ROOT='' COMPOSE_PROJECT_NAME='' UPSTREAM_HOST='' UPSTREAM_PORT='' MODE='' UPDATED_AT=''
@@ -2009,7 +2041,7 @@ EOF
         fi
         [ -n "$DOMAIN" ] || continue
         [ -n "$UPSTREAM_PORT" ] || continue
-        # Each value goes into nginx's configuration as it is. An entry that
+        # Each value goes into the proxy's configuration as it is. An entry that
         # does not hold what the writers write is left out, and the container
         # route falls back to the host port (Fable's review,
         # tk-registry-entry-with-a-space-runs-a-word).
@@ -2027,31 +2059,59 @@ EOF
         UPSTREAM_CONTAINER_PORT="$(router_port_normalize "$UPSTREAM_CONTAINER_PORT")" || UPSTREAM_CONTAINER_PORT=
         # Into the app's container over its own network when the router is on
         # it (tk-app-port-binds-every-interface): the host port is then not
-        # needed. Resolved per request, so a stopped project is a 502 for its
-        # own domain, not a router that refuses to load, and a recreated app is
-        # found again within 5 s. Otherwise the host port, as before.
-        _route="proxy_pass http://$UPSTREAM_HOST:$UPSTREAM_PORT;"
+        # needed. Caddy resolves the name when it dials, so a stopped project
+        # is a 502 for its own domain, not a router that refuses to load, and
+        # a recreated app is found again. Otherwise the host port, as before.
+        _upstream="$UPSTREAM_HOST:$UPSTREAM_PORT"
         if [ -n "$UPSTREAM_CONTAINER" ] && [ -n "$UPSTREAM_CONTAINER_PORT" ] \
             && printf '%s\n' "$_router_nets" | grep -Fx -- "$UPSTREAM_NETWORK" >/dev/null 2>&1; then
-            _route="resolver 127.0.0.11 valid=5s ipv6=off;
-        set \$semitexa_upstream $UPSTREAM_CONTAINER;
-        proxy_pass http://\$semitexa_upstream:$UPSTREAM_CONTAINER_PORT;"
+            _upstream="$UPSTREAM_CONTAINER:$UPSTREAM_CONTAINER_PORT"
         fi
-        router_nginx_server_block "$DOMAIN" "$_route" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
+        _rn_key="$(printf '%s' "$DOMAIN" | tr '[:upper:]' '[:lower:]')"
+        case "$_rn_seen" in
+            *" $_rn_key "*)
+                warn "Left out of the local router: ${_entry##*/} names $DOMAIN, which another entry already routes."
+                continue
+                ;;
+        esac
+        _rn_seen="$_rn_seen$_rn_key "
+        router_proxy_site_block "$DOMAIN" "$_upstream" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
     done
     PROJECT_ROOT="$_saved_project_root"
     if [ -n "$_saved_cpn_set" ]; then COMPOSE_PROJECT_NAME="$_saved_cpn"; else unset COMPOSE_PROJECT_NAME; fi
     _rn_st=1
+    if [ "$_rn_ok" -eq 1 ] && ! router_proxy_candidate_accepted "$_rn_default" "$_rn_domains"; then
+        rm -f "$_rn_default" "$_rn_domains" 2>/dev/null || :
+        warn "The shared router refused the config rendered for it: it keeps the one it had, and its files are left as they were. See why with: docker exec semitexa-router-proxy caddy validate --config /tmp/semitexa-Caddyfile --adapter caddyfile; the entry added last is in $ROUTER_REGISTRY_DIR."
+        return 1
+    fi
     if [ "$_rn_ok" -eq 1 ]; then
         _rn_st=0
-        router_install_rendered_all "$_rn_default" "$ROUTER_NGINX_DEFAULT" "$_rn_domains" "$ROUTER_NGINX_DOMAINS" || _rn_st=$?
+        router_install_rendered_all "$_rn_default" "$ROUTER_PROXY_MAIN" "$_rn_domains" "$ROUTER_PROXY_DOMAINS" || _rn_st=$?
     fi
     [ "$_rn_st" -ne 0 ] || return 0
     rm -f "$_rn_default" "$_rn_domains" 2>/dev/null || :
     # 2: said by the install, which could not keep the config before.
     [ "$_rn_st" -ne 2 ] || return 1
-    warn "Could not write the shared router's nginx config in $ROUTER_NGINX_DIR: the router keeps the config it had, without what was registered or moved since. Free space there or make it writable, then run this again."
+    warn "Could not write the shared router's proxy config in $ROUTER_PROXY_DIR: the router keeps the config it had, without what was registered or moved since. Free space there or make it writable, then run this again."
     return 1
+}
+
+# Whether the running Caddy takes the rendered pair ($1 the Caddyfile, $2 the
+# domains), checked inside it before either replaces the files it reads: a
+# config it refuses would otherwise stay on disk, and the next start of the
+# router would load it and route nothing (CodeRabbit, installer#152). The
+# pair goes in by stdin, under /tmp, its import pointed there. A router that
+# is not running Caddy is not asked: what is admitted is what Caddy takes
+# (router_route_admit), and a reload validates again.
+router_proxy_candidate_accepted() {
+    _pca_state="$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' semitexa-router-proxy 2>/dev/null)" || return 0
+    case "$_pca_state" in "true caddy:"*) ;; *) return 0 ;; esac
+    # A running Caddy that cannot take the candidate (its /tmp full) has not
+    # validated it: refused, so the working files stay (review, installer#152).
+    docker exec -i semitexa-router-proxy sh -c 'cat > /tmp/semitexa-domains.caddy' < "$2" >/dev/null 2>&1 || return 1
+    sed 's#^import /etc/caddy/domains\.caddy$#import /tmp/semitexa-domains.caddy#' "$1" \
+        | docker exec -i semitexa-router-proxy sh -c 'cat > /tmp/semitexa-Caddyfile && caddy validate --config /tmp/semitexa-Caddyfile --adapter caddyfile' >/dev/null 2>&1
 }
 
 # A project on docker-compose.router.yml that server:stop took down is marked
@@ -2105,7 +2165,7 @@ router_render_and_reload_locked() {
     if [ -z "${ROUTER_LOCK_HELD:-}" ]; then
         if router_lock_acquire; then _rrl_own=1; else _rrl_late=1; fi
     fi
-    if router_generate_nginx_config; then router_reload_proxy; fi
+    if router_generate_proxy_config; then router_reload_proxy; fi
     if [ -n "$_rrl_own" ]; then router_lock_release; fi
     # Rendered without the lock after the wait ran out: a run that holds it
     # may have read the routes before this one and install its config after
@@ -2133,20 +2193,22 @@ router_drop_stopped_project() {
     router_render_and_reload_locked
 }
 
-# One nginx server block: the domain ($1) and the lines that route it ($2).
-router_nginx_server_block() {
+# One Caddy site block: the domain ($1) and the upstream it goes to ($2).
+# As the prod edge (docker/edge/Caddyfile, semitexa_proxy): the client the
+# router saw, and open SSE streams kept through a reload. Caddy passes the Host
+# on as it came and sets X-Forwarded-Host and -Proto itself (a header_up for
+# them is "unnecessary" in its log). No Via: Caddy adds "1.1 Caddy" to the
+# request, nginx added none, and the app refuses a dev surface to a request
+# that came through another proxy (core ThisMachine), so *.test opened no
+# Observatory (measured on this machine's router).
+router_proxy_site_block() {
     cat <<EOF
-server {
-    listen 80;
-    server_name $1;
-
-    location / {
-        $2
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
+http://$1 {
+	reverse_proxy $2 {
+		header_up X-Forwarded-For {client_ip}
+		header_up -Via
+		stream_close_delay 5m
+	}
 }
 
 EOF
@@ -2155,7 +2217,7 @@ EOF
 # Puts a rendered file ($1) in place of the one the router reads ($2). Written
 # over it, never moved onto it: the router's containers mount each file by
 # itself, and such a mount keeps the file it was given, so one moved in is not
-# seen until the container starts again (an nginx reload would load the config
+# seen until the container starts again (a reload would load the config
 # before). What the file held is kept beside it for the write and put back
 # when the write fails.
 #   0  in place; ROUTER_RENDER_CHANGED=1 when the file now differs from before
@@ -2218,7 +2280,7 @@ router_generate_dns_config() {
     # or changes when a domain is registered. An unregistered x.test reaches the
     # router, which says the domain is not registered, instead of NXDOMAIN. An older
     # scaffold that renders per-domain lines here still resolves what it registered.
-    # Beside each file first, as router_generate_nginx_config does.
+    # Beside each file first, as router_generate_proxy_config does.
     _rd_conf="$ROUTER_DNSMASQ_CONF.new.$$" _rd_domains="$ROUTER_DNS_DOMAINS.new.$$" _rd_ok=1
     cat 2>/dev/null > "$_rd_conf" <<'EOF' || _rd_ok=0
 port=53
@@ -2243,7 +2305,7 @@ EOF
 
 router_generate_compose() {
     router_ensure_dirs
-    # Beside the file first, as router_generate_nginx_config does: a compose
+    # Beside the file first, as router_generate_proxy_config does: a compose
     # file cut short is one the router no longer starts from.
     _rc_new="$ROUTER_COMPOSE.new.$$"
     _rc_st=0
@@ -2270,9 +2332,10 @@ services:
       start_period: 5s
 
   proxy:
-    # An exact patch, not nginx:alpine: nothing re-pulls a floating tag, so the
-    # router kept the nginx it first pulled (tk-images-never-take-security-releases).
-    image: nginx:1.31.10-alpine
+    # An exact patch, not a floating tag: nothing re-pulls one, so the router
+    # kept the image it first pulled (tk-images-never-take-security-releases).
+    # The prod edge's pin (docker-compose.edge.yml): one Caddy to keep current.
+    image: caddy:2.10.2-alpine
     container_name: semitexa-router-proxy
     restart: unless-stopped
     # This machine only, as the DNS above: *.test resolves to 127.0.0.1 and
@@ -2284,8 +2347,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - $ROUTER_NGINX_DEFAULT:/etc/nginx/conf.d/default.conf:ro
-      - $ROUTER_NGINX_DOMAINS:/etc/nginx/conf.d/semitexa-domains.conf:ro
+      - $ROUTER_PROXY_MAIN:/etc/caddy/Caddyfile:ro
+      - $ROUTER_PROXY_DOMAINS:/etc/caddy/domains.caddy:ro
 
 # Made by router_ensure_loopback_network, outside Compose, so that a down
 # leaves it (and its 127.0.0.1 default) in place.
@@ -2304,7 +2367,7 @@ EOF
 router_render() {
     # Each says what it could not write; a caller stops on the status.
     router_generate_compose || return 1
-    router_generate_nginx_config || return 1
+    router_generate_proxy_config || return 1
     router_generate_dns_config || return 1
 }
 
@@ -2584,12 +2647,12 @@ router_start_for_mode() {
         dns)
             router_apply_name_resolution
             router_compose up -d dns proxy
-            router_reconnect_all; router_generate_nginx_config || return 1
+            router_reconnect_all; router_generate_proxy_config || return 1
             router_compose restart dns proxy >/dev/null 2>&1 || true
             ;;
         hosts)
             router_compose up -d proxy
-            router_reconnect_all; router_generate_nginx_config || return 1
+            router_reconnect_all; router_generate_proxy_config || return 1
             router_compose stop dns >/dev/null 2>&1 || true
             router_compose restart proxy >/dev/null 2>&1 || true
             ;;
@@ -2601,9 +2664,10 @@ router_start_for_mode() {
 # is created again, and server:restart never did that: only server:start and
 # local-router:start render and `up` the router (Fable, review of
 # installer#141; tk-images-never-take-security-releases). Recreated only when
-# this project pins a newer nginx than the one running, or the running one
-# names no patch (nginx:alpine): never older, since the router is shared and
-# another project may have moved it on already.
+# this project pins a newer Caddy than the one running, the running one names
+# no patch, or it is the nginx an older scaffold started
+# (tk-router-caddy-instead-of-nginx): never an older Caddy, since the router
+# is shared and another project may have moved it on already.
 router_refresh_image() {
     project_has_shared_domains || return 0
     # Under the registry lock: two restarts that read the same old image could
@@ -2624,10 +2688,13 @@ router_refresh_image_locked() {
     case "$_rri_state" in "true "?*) ;; *) return 0 ;; esac
     _rri_running="${_rri_state#true }"
     router_render || return 1
-    _rri_pinned="$(sed -n 's/^    image: \(nginx:[^ ]*\).*/\1/p' "$ROUTER_COMPOSE" | head -n 1)"
+    _rri_pinned="$(sed -n 's/^    image: \(caddy:[^ ]*\).*/\1/p' "$ROUTER_COMPOSE" | head -n 1)"
     [ -n "$_rri_pinned" ] && [ "$_rri_pinned" != "$_rri_running" ] || return 0
-    _rri_pin_v="$(printf '%s' "${_rri_pinned#nginx:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
-    _rri_run_v="$(printf '%s' "${_rri_running#nginx:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    _rri_pin_v="$(printf '%s' "${_rri_pinned#caddy:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    _rri_run_v=''
+    case "$_rri_running" in
+        caddy:*) _rri_run_v="$(printf '%s' "${_rri_running#caddy:}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')" ;;
+    esac
     [ -n "$_rri_pin_v" ] || return 0
     if [ -n "$_rri_run_v" ]; then
         [ "$_rri_pin_v" != "$_rri_run_v" ] || return 0
@@ -2636,7 +2703,7 @@ router_refresh_image_locked() {
     info "The shared router runs $_rri_running; this project pins $_rri_pinned. Recreating the router's proxy..."
     router_compose up -d proxy || return 1
     # A new container has joined no project network yet.
-    router_reconnect_all; router_generate_nginx_config || return 2
+    router_reconnect_all; router_generate_proxy_config || return 2
     router_compose restart proxy >/dev/null 2>&1 || true
 }
 
@@ -2680,16 +2747,16 @@ cmd_local_router_restart() {
     # up -d first: `restart` keeps a container's old configuration, so a
     # rendered compose with new ports (127.0.0.1:80, 2026-11-09) never reached
     # the running router. up -d recreates what changed; restart then reloads
-    # the nginx and dnsmasq files the containers mount.
+    # the Caddy and dnsmasq files the containers mount.
     case "$_mode" in
         dns)
             router_compose up -d dns proxy
-            router_reconnect_all; router_generate_nginx_config
+            router_reconnect_all; router_generate_proxy_config
             router_compose restart dns proxy
             ;;
         hosts)
             router_compose up -d proxy
-            router_reconnect_all; router_generate_nginx_config
+            router_reconnect_all; router_generate_proxy_config
             router_compose restart proxy
             ;;
     esac
@@ -3985,13 +4052,13 @@ cmd_server_restart() {
         $_compose $_overlays down --remove-orphans
         compose_up_loaded -d --no-build
     fi
-    # A router still on an older nginx than this project pins is created again.
+    # A router still on nginx, or an older Caddy than this project pins, is created again.
     _refresh=0
     router_refresh_image || _refresh=$?
     case "$_refresh" in
-        1) warn "The shared router could not be moved to the nginx this project pins; it keeps running the one it had. Run bin/semitexa local-router:restart." ;;
-        2) warn "The shared router was moved to the nginx this project pins, but its config could not be written: domains may not answer until bin/semitexa local-router:restart." ;;
-        3) warn "The shared router was not checked against this project's nginx pin: the local app registry is locked by ${ROUTER_LOCK_HOLDER:-another run}. Run bin/semitexa local-router:restart when it has ended." ;;
+        1) warn "The shared router could not be moved to the Caddy this project pins; it keeps running the one it had. Run bin/semitexa local-router:restart." ;;
+        2) warn "The shared router was moved to the Caddy this project pins, but its config could not be written: domains may not answer until bin/semitexa local-router:restart." ;;
+        3) warn "The shared router was not checked against this project's Caddy pin: the local app registry is locked by ${ROUTER_LOCK_HOLDER:-another run}. Run bin/semitexa local-router:restart when it has ended." ;;
     esac
     # A new network after down/up, a new container after a recreate: the
     # router joins it again and the domains follow.
