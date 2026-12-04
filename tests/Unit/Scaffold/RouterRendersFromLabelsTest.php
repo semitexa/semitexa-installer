@@ -36,7 +36,7 @@ final class RouterRendersFromLabelsTest extends TestCase
     {
         $this->root = sys_get_temp_dir() . '/semitexa-router-stopped-' . bin2hex(random_bytes(4));
         mkdir($this->root . '/home/.semitexa/router/registry/domains', 0755, true);
-        mkdir($this->root . '/home/.semitexa/router/nginx/generated', 0755, true);
+        mkdir($this->root . '/home/.semitexa/router/caddy', 0755, true);
         mkdir($this->root . '/stub', 0755, true);
         foreach (['shop', 'blog', 'old'] as $project) {
             mkdir($this->root . '/' . $project, 0755, true);
@@ -50,6 +50,9 @@ final class RouterRendersFromLabelsTest extends TestCase
         file_put_contents($this->root . '/stub/docker', <<<SH
             #!/bin/sh
             printf '%s\\n' "\$*" >> '{$this->log}'
+            case "\$*" in
+              'inspect -f {{.Config.Image}} semitexa-router-proxy') echo caddy:2.10.2-alpine ;;
+            esac
             exit 0
             SH);
         chmod($this->root . '/stub/docker', 0755);
@@ -66,22 +69,22 @@ final class RouterRendersFromLabelsTest extends TestCase
     #[Test]
     public function server_stop_marks_the_project_and_its_domains_go_while_the_others_stay(): void
     {
-        $this->runScript('router_generate_nginx_config');
-        self::assertStringContainsString('server_name shop.test;', $this->domains(), 'routed while it runs');
+        $this->runScript('router_generate_proxy_config');
+        self::assertStringContainsString('http://shop.test {', $this->domains(), 'routed while it runs');
 
         $this->runScript('router_drop_stopped_project', 'shop');
         $after = $this->domains();
 
         // Read first: an emptied config would also hold no shop.test (review, installer#149).
-        self::assertStringContainsString("server_name blog.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9600;", $after, 'another project on the overlay keeps its route');
-        self::assertStringContainsString("server_name old.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9700;", $after, 'a project without the overlay keeps its route');
+        self::assertStringContainsString("http://blog.test {\n\treverse_proxy host.docker.internal:9600 {", $after, 'another project on the overlay keeps its route');
+        self::assertStringContainsString("http://old.test {\n\treverse_proxy host.docker.internal:9700 {", $after, 'a project without the overlay keeps its route');
         self::assertStringNotContainsString('shop.test', $after);
-        self::assertStringContainsString("exec semitexa-router-proxy nginx -s reload\n", (string) file_get_contents($this->log));
+        self::assertStringContainsString("exec semitexa-router-proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile\n", (string) file_get_contents($this->log));
         self::assertStringEqualsFile($this->mark('shop'), $this->root . '/shop', 'the mark holds the directory');
 
         // Every later render leaves it out too, whoever runs it.
-        $this->runScript('router_generate_nginx_config', 'blog');
-        self::assertStringContainsString('server_name blog.test;', $this->domains());
+        $this->runScript('router_generate_proxy_config', 'blog');
+        self::assertStringContainsString('http://blog.test {', $this->domains());
         self::assertStringNotContainsString('shop.test', $this->domains());
     }
 
@@ -92,10 +95,10 @@ final class RouterRendersFromLabelsTest extends TestCase
         self::assertFileExists($this->mark('shop'));
 
         // The first thing attach does, before any of its early returns.
-        $this->runScript('router_attach_project; router_generate_nginx_config', 'shop');
+        $this->runScript('router_attach_project; router_generate_proxy_config', 'shop');
 
         self::assertFileDoesNotExist($this->mark('shop'));
-        self::assertStringContainsString('server_name shop.test;', $this->domains());
+        self::assertStringContainsString('http://shop.test {', $this->domains());
     }
 
     #[Test]
@@ -108,10 +111,10 @@ final class RouterRendersFromLabelsTest extends TestCase
         self::assertStringNotContainsString('shop.test', $this->domains());
         touch($this->root . '/home/.semitexa/router/registry/domains/shop.test.env', time() + 5);
 
-        $this->runScript('router_generate_nginx_config', 'blog');
+        $this->runScript('router_generate_proxy_config', 'blog');
 
         self::assertFileExists($this->mark('shop'), 'the mark is still there');
-        self::assertStringContainsString('server_name shop.test;', $this->domains());
+        self::assertStringContainsString('http://shop.test {', $this->domains());
     }
 
     #[Test]
@@ -119,13 +122,13 @@ final class RouterRendersFromLabelsTest extends TestCase
     {
         // Two projects coming up at once: each attach's render is serialised
         // with the other's, and with a stop's (Fable review, installer#149).
-        $this->runScript('router_generate_nginx_config() { printf "held=%s\n" "$ROUTER_LOCK_HELD" >> ' . escapeshellarg($this->root . '/renders') . '; }; router_render_and_reload_locked; printf "after=%s\n" "$ROUTER_LOCK_HELD" >> ' . escapeshellarg($this->root . '/renders'), 'blog');
+        $this->runScript('router_generate_proxy_config() { printf "held=%s\n" "$ROUTER_LOCK_HELD" >> ' . escapeshellarg($this->root . '/renders') . '; }; router_render_and_reload_locked; printf "after=%s\n" "$ROUTER_LOCK_HELD" >> ' . escapeshellarg($this->root . '/renders'), 'blog');
 
         self::assertSame("held=1\nafter=\n", (string) file_get_contents($this->root . '/renders'));
         $script = (string) file_get_contents(self::SCRIPT);
         self::assertSame(1, preg_match('/^router_attach_project\(\) \{\n(.*?)^\}\n/ms', $script, $body));
         self::assertSame(2, substr_count($body[1], 'router_render_and_reload_locked'), 'both of attach\'s renders');
-        self::assertStringNotContainsString('router_generate_nginx_config', $body[1], 'no render of its own outside the lock');
+        self::assertStringNotContainsString('router_generate_proxy_config', $body[1], 'no render of its own outside the lock');
         self::assertStringStartsWith('    router_unmark_stopped', $body[1], 'the mark goes first, before any return');
     }
 
@@ -140,7 +143,7 @@ final class RouterRendersFromLabelsTest extends TestCase
         $this->runScript(
             'router_lock_acquire() { printf "acquire args=[%s]\n" "$*" >> ' . escapeshellarg($renders) . '; ROUTER_LOCK_HELD=1; }; '
             . 'router_lock_release() { echo release >> ' . escapeshellarg($renders) . '; ROUTER_LOCK_HELD=; }; '
-            . 'router_generate_nginx_config() { [ -f ' . escapeshellarg($this->mark('shop')) . ' ] && echo "render marked" >> ' . escapeshellarg($renders) . '; }; '
+            . 'router_generate_proxy_config() { [ -f ' . escapeshellarg($this->mark('shop')) . ' ] && echo "render marked" >> ' . escapeshellarg($renders) . '; }; '
             . 'router_drop_stopped_project',
             'shop',
         );
@@ -153,18 +156,18 @@ final class RouterRendersFromLabelsTest extends TestCase
     {
         // CodeRabbit, installer#149: a run holding the lock past the wait may
         // install its config after this unlocked one.
-        $out = $this->shellOut('router_lock_acquire() { return 1; }; router_generate_nginx_config() { echo rendered; }; router_reload_proxy() { echo reloaded; }; router_render_and_reload_locked', 'blog');
+        $out = $this->shellOut('router_lock_acquire() { return 1; }; router_generate_proxy_config() { echo rendered; }; router_reload_proxy() { echo reloaded; }; router_render_and_reload_locked', 'blog');
 
         self::assertStringContainsString("rendered\nreloaded\n", $out);
         self::assertStringContainsString('run bin/semitexa local-router:restart', $out);
-        $quiet = $this->shellOut('router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }; router_generate_nginx_config() { echo rendered; }; router_reload_proxy() { :; }; router_render_and_reload_locked', 'blog');
+        $quiet = $this->shellOut('router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }; router_generate_proxy_config() { echo rendered; }; router_reload_proxy() { :; }; router_render_and_reload_locked', 'blog');
         self::assertSame("rendered\n", $quiet, 'the lock had: it renders and says nothing more');
     }
 
     #[Test]
     public function the_render_asks_docker_nothing_about_who_runs(): void
     {
-        $this->runScript('router_generate_nginx_config');
+        $this->runScript('router_generate_proxy_config');
 
         $log = (string) file_get_contents($this->log);
         self::assertStringContainsString('semitexa-router-proxy', $log, 'the stub was called');
@@ -178,9 +181,9 @@ final class RouterRendersFromLabelsTest extends TestCase
         mkdir(dirname($this->mark('shop')), 0755, true);
         file_put_contents($this->mark('shop'), $this->root . '/elsewhere');
 
-        $this->runScript('router_generate_nginx_config');
+        $this->runScript('router_generate_proxy_config');
 
-        self::assertStringContainsString('server_name shop.test;', $this->domains());
+        self::assertStringContainsString('http://shop.test {', $this->domains());
     }
 
     #[Test]
@@ -201,7 +204,7 @@ final class RouterRendersFromLabelsTest extends TestCase
         $this->runScript('router_drop_stopped_project', 'old');
 
         self::assertFileDoesNotExist($this->mark('old'));
-        self::assertFileDoesNotExist($this->root . '/home/.semitexa/router/nginx/generated/domains.conf');
+        self::assertFileDoesNotExist($this->root . '/home/.semitexa/router/caddy/domains.caddy');
         self::assertFileDoesNotExist($this->log, 'docker is not even asked');
     }
 
@@ -222,7 +225,7 @@ final class RouterRendersFromLabelsTest extends TestCase
 
     private function domains(): string
     {
-        return (string) file_get_contents($this->root . '/home/.semitexa/router/nginx/generated/domains.conf');
+        return (string) file_get_contents($this->root . '/home/.semitexa/router/caddy/domains.caddy');
     }
 
     private function shellOut(string $calls, string $project): string

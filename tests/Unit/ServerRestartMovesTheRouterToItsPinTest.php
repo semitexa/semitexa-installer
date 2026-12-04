@@ -10,11 +10,13 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * tk-images-never-take-security-releases, PR 3 (Fable's review of
- * installer#141): the router's template pins an nginx patch now, but the
+ * installer#141): the router's template pins an image patch, but the
  * shared proxy keeps the image it was created from, and server:restart never
  * rendered or recreated it. router_refresh_image, run by server:restart,
- * creates the proxy again when this project pins a newer nginx, or the
- * running one names no patch; never an older one, since the router is shared.
+ * creates the proxy again when this project pins a newer Caddy, the running
+ * one names no patch, or it is the nginx an older scaffold started
+ * (tk-router-caddy-instead-of-nginx); never an older Caddy, since the router
+ * is shared.
  */
 final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
 {
@@ -34,13 +36,16 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     /** @return iterable<string, array{?string, string, bool}> */
     public static function routers(): iterable
     {
-        yield 'a floating tag running' => ['nginx:alpine', 'nginx:1.31.10-alpine', true];
-        yield 'an older patch running' => ['nginx:1.31.9-alpine', 'nginx:1.31.10-alpine', true];
-        yield 'an older minor, compared as numbers' => ['nginx:1.9.20-alpine', 'nginx:1.31.10-alpine', true];
-        yield 'the pin running' => ['nginx:1.31.10-alpine', 'nginx:1.31.10-alpine', false];
-        yield 'a newer one running, from another project' => ['nginx:1.31.11-alpine', 'nginx:1.31.10-alpine', false];
-        yield 'no router running' => [null, 'nginx:1.31.10-alpine', false];
-        yield 'this project pins no patch' => ['nginx:1.31.10-alpine', 'nginx:alpine', false];
+        yield 'a floating tag running' => ['caddy:alpine', 'caddy:2.10.2-alpine', true];
+        yield 'an older patch running' => ['caddy:2.10.1-alpine', 'caddy:2.10.2-alpine', true];
+        yield 'an older minor, compared as numbers' => ['caddy:2.9.20-alpine', 'caddy:2.10.2-alpine', true];
+        // tk-router-caddy-instead-of-nginx: whatever nginx an older scaffold started.
+        yield 'the nginx an older scaffold pinned' => ['nginx:1.31.10-alpine', 'caddy:2.10.2-alpine', true];
+        yield 'a newer nginx than any caddy number' => ['nginx:9.0.0-alpine', 'caddy:2.10.2-alpine', true];
+        yield 'the pin running' => ['caddy:2.10.2-alpine', 'caddy:2.10.2-alpine', false];
+        yield 'a newer one running, from another project' => ['caddy:2.10.3-alpine', 'caddy:2.10.2-alpine', false];
+        yield 'no router running' => [null, 'caddy:2.10.2-alpine', false];
+        yield 'this project pins no patch' => ['caddy:2.10.2-alpine', 'caddy:alpine', false];
     }
 
     #[Test]
@@ -65,7 +70,7 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     public function a_stopped_router_is_left_stopped(): void
     {
         // CodeRabbit, installer#142: docker inspect answers for a stopped container too.
-        $out = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_refresh_image; echo "status=$?"', false);
+        $out = $this->shell('caddy:alpine', 'caddy:2.10.2-alpine', 'router_refresh_image; echo "status=$?"', false);
 
         self::assertSame(['lock', 'inspect', 'unlock', 'status=0'], $out);
     }
@@ -75,7 +80,7 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     {
         // CodeRabbit, installer#142: two restarts that read the same old image
         // could each recreate the proxy, the older pin last.
-        $out = $this->shell('nginx:1.31.9-alpine', 'nginx:1.31.10-alpine', 'router_lock_acquire() { echo busy; return 1; }; router_refresh_image; echo "status=$?"');
+        $out = $this->shell('caddy:2.10.1-alpine', 'caddy:2.10.2-alpine', 'router_lock_acquire() { echo busy; return 1; }; router_refresh_image; echo "status=$?"');
 
         self::assertSame(['busy', 'status=3'], $out);
     }
@@ -83,11 +88,11 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     #[Test]
     public function each_failure_says_which_stage_it_stopped_at(): void
     {
-        $upFailed = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_compose() { echo "compose $*" >&3; return 1; }; router_refresh_image; echo "status=$?"');
+        $upFailed = $this->shell('caddy:alpine', 'caddy:2.10.2-alpine', 'router_compose() { echo "compose $*" >&3; return 1; }; router_refresh_image; echo "status=$?"');
         self::assertContains('status=1', $upFailed, 'not moved');
         self::assertContains('unlock', $upFailed);
 
-        $configFailed = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_generate_nginx_config() { return 1; }; router_refresh_image; echo "status=$?"');
+        $configFailed = $this->shell('caddy:alpine', 'caddy:2.10.2-alpine', 'router_generate_proxy_config() { return 1; }; router_refresh_image; echo "status=$?"');
         self::assertContains('compose up -d proxy', $configFailed);
         self::assertContains('status=2', $configFailed, 'moved, but its config was not written');
         self::assertContains('unlock', $configFailed);
@@ -101,7 +106,7 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     #[Test]
     public function a_project_without_shared_domains_leaves_the_router_alone(): void
     {
-        $out = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'project_has_shared_domains() { return 1; }; router_refresh_image; echo "status=$?"');
+        $out = $this->shell('caddy:alpine', 'caddy:2.10.2-alpine', 'project_has_shared_domains() { return 1; }; router_refresh_image; echo "status=$?"');
 
         self::assertSame(['status=0'], $out);
     }
@@ -109,7 +114,7 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
     #[Test]
     public function a_render_that_fails_recreates_nothing_and_says_so_by_its_status(): void
     {
-        $out = $this->shell('nginx:alpine', 'nginx:1.31.10-alpine', 'router_render() { return 1; }; router_refresh_image; echo "status=$?"');
+        $out = $this->shell('caddy:alpine', 'caddy:2.10.2-alpine', 'router_render() { return 1; }; router_refresh_image; echo "status=$?"');
 
         self::assertSame(['lock', 'inspect', 'unlock', 'status=1'], $out);
     }
@@ -138,7 +143,7 @@ final class ServerRestartMovesTheRouterToItsPinTest extends TestCase
             . 'router_render() { printf "services:\n  proxy:\n    image: %s\n    container_name: semitexa-router-proxy\n" "$PINNED" > "$ROUTER_COMPOSE"; }' . "\n"
             . 'project_has_shared_domains() { return 0; }; info() { :; }' . "\n"
             // On a descriptor of its own: the restart's output goes to /dev/null.
-            . 'router_compose() { echo "compose $*" >&3; }; router_reconnect_all() { echo reconnect; }; router_generate_nginx_config() { :; }' . "\n"
+            . 'router_compose() { echo "compose $*" >&3; }; router_reconnect_all() { echo reconnect; }; router_generate_proxy_config() { :; }' . "\n"
             . self::function('router_refresh_image') . "\n" . self::function('router_refresh_image_locked') . "\n");
         $sh = "exec 3>&1\n. " . escapeshellarg($this->tmp . '/router.sh') . "\n" . $snippet;
         $raw = (string) shell_exec('env -i PATH=/usr/bin:/bin sh -c ' . escapeshellarg($sh) . ' 2>&1');

@@ -24,7 +24,8 @@ final class ImagesNamePatchReleasesTest extends TestCase
     {
         yield 'the project image' => ['scaffold/Dockerfile', 'php'];
         yield 'the installer image' => ['Dockerfile', 'php'];
-        yield 'the local router' => ['scaffold/bin/semitexa', 'nginx'];
+        yield 'the local router' => ['scaffold/bin/semitexa', 'caddy'];
+        yield 'the edge' => ['scaffold/docker-compose.edge.yml', 'caddy'];
     }
 
     #[Test]
@@ -38,5 +39,20 @@ final class ImagesNamePatchReleasesTest extends TestCase
         foreach ($tags[1] as $tag) {
             self::assertMatchesRegularExpression('/^\d+\.\d+\.\d+(?:-[a-z0-9-]+)?$/', $tag, "{$file}: {$image}:{$tag} floats; name the patch release");
         }
+    }
+
+    /**
+     * tk-router-caddy-instead-of-nginx: the local router runs the edge's
+     * Caddy, so one pin is kept current and a project meets the same proxy
+     * on its machine as on its server.
+     */
+    #[Test]
+    public function the_local_router_runs_the_edges_caddy(): void
+    {
+        preg_match_all('/^\s+image:\s+(caddy:\S+)/m', (string) file_get_contents(self::ROOT . '/scaffold/bin/semitexa'), $router);
+        preg_match_all('/^\s+image:\s+(caddy:\S+)/m', (string) file_get_contents(self::ROOT . '/scaffold/docker-compose.edge.yml'), $edge);
+
+        self::assertCount(1, $router[1], 'the router names one caddy image');
+        self::assertSame($edge[1], $router[1]);
     }
 }

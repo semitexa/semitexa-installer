@@ -77,7 +77,7 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
             'project_has_shared_domains() { return 0; }; compose_bin() { echo compose_stub; }; compose_args() { :; }; compose_stub() { echo cid-1; }' . "\n"
             . 'docker() { case "$*" in *semitexa-router-proxy*) return 0 ;; *".Name"*) echo /shop-app-1 ;; *com.docker.compose.project*) echo shop ;; *Networks*) echo shop_default ;; esac; }' . "\n"
             . 'router_connect_proxy() { :; }; router_proxy_networks() { echo shop_default; }; env_val() { printf 8080; }; router_mode_get() { printf shared; }; router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }' . "\n"
-            . 'router_registry_write_entry() { printf "WRITE %s\n" "$*"; }; router_generate_nginx_config() { :; }; router_reload_proxy() { :; }' . "\n"
+            . 'router_registry_write_entry() { printf "WRITE %s\n" "$*"; }; router_generate_proxy_config() { :; }; router_reload_proxy() { :; }' . "\n"
             . 'PROJECT_ROOT=/home/dev/shop; router_attach_project; printf "root=%s\n" "$PROJECT_ROOT"');
 
         self::assertSame(['WRITE shop.test 9555 shared shop-app-1 shop_default 8080', 'root=/home/dev/shop'], $out, "this project's route moves to its new container; the other project's is left");
@@ -112,16 +112,16 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
         $root = function_exists('posix_geteuid') && posix_geteuid() === 0;
 
         $out = $this->shell(['registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit'],
-            $this->region('router_generate_nginx_config() {', 'router_generate_compose() {') . "\n"
+            $this->region('router_generate_proxy_config() {', 'router_generate_compose() {') . "\n"
             . 'router_ensure_dirs() { :; }; router_proxy_networks() { :; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
-            . 'ROUTER_NGINX_DEFAULT=default.conf; ROUTER_NGINX_DOMAINS=domains.conf; ROUTER_DNSMASQ_CONF=dnsmasq.conf; ROUTER_DNS_DOMAINS=dns.conf' . "\n"
-            . '( set -e; router_generate_nginx_config; router_generate_dns_config; echo rendered )');
+            . 'ROUTER_PROXY_MAIN=default.conf; ROUTER_PROXY_DOMAINS=domains.conf; ROUTER_DNSMASQ_CONF=dnsmasq.conf; ROUTER_DNS_DOMAINS=dns.conf' . "\n"
+            . '( set -e; router_generate_proxy_config; router_generate_dns_config; echo rendered )');
 
         self::assertSame($root ? ['rendered'] : ['WARN Left out of the local router: a.test.env cannot be read.', 'rendered'], $out);
-        // The exact set nginx wrote (review, ultimate#166).
+        // The exact set the proxy config holds (review, ultimate#166).
         $domains = $root ? ['a.test', 'shop.test'] : ['shop.test'];
-        preg_match_all('/server_name (\S+);/', (string) file_get_contents($this->tmp . '/domains.conf'), $nginx);
-        self::assertSame($domains, $nginx[1]);
+        preg_match_all('/^http:\/\/(\S+) \{$/m', (string) file_get_contents($this->tmp . '/domains.conf'), $proxy);
+        self::assertSame($domains, $proxy[1]);
         // DNS reads no entry: one wildcard for every .test name (tk-router-wildcard-test-dns).
         self::assertSame("address=/test/127.0.0.1\n", file_get_contents($this->tmp . '/dns.conf'));
     }
@@ -276,7 +276,7 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
             . 'port_in_use_on_host_excluding_self() { return 1; }; allocate_free_port() { printf 9501; }' . "\n"
             // On stderr, as the real error and warn print: stdout is the port the caller reads.
             . 'router_registry_write_entry() { printf "ERROR Could not write the local router\047s entry for %s; the one before is kept.\n" "$1" >&2; return 1; }' . "\n"
-            . 'router_generate_nginx_config() { echo rendered >&2; }; router_generate_dns_config() { :; }' . "\n"
+            . 'router_generate_proxy_config() { echo rendered >&2; }; router_generate_dns_config() { :; }' . "\n"
             . 'warn() { printf "WARN %s\n" "$*" >&2; }; error() { printf "ERROR %s\n" "$*" >&2; }; ROUTER_LOCK_DIR=locks' . "\n";
 
         // The domain write records whether the lock is held: "free" afterwards means released only if it was taken (review, ultimate#167).
@@ -307,7 +307,7 @@ final class ARefusedRegistryWriteStopsTheRegistrationTest extends TestCase
             . 'docker() { case "$*" in *semitexa-router-proxy*) return 0 ;; *".Name"*) echo /shop-app-1 ;; *com.docker.compose.project*) echo shop ;; *Networks*) echo shop_default ;; esac; }' . "\n"
             . 'router_connect_proxy() { :; }; router_proxy_networks() { echo shop_default; }; env_val() { printf 8080; }; router_mode_get() { printf shared; }; router_lock_acquire() { ROUTER_LOCK_HELD=1; }; router_lock_release() { ROUTER_LOCK_HELD=; }' . "\n"
             . 'router_registry_write_entry() { printf "ERROR Could not write the local router\047s entry for %s; the one before is kept.\n" "$1"; return 1; }' . "\n"
-            . 'router_generate_nginx_config() { echo rendered; }; router_reload_proxy() { echo reloaded; }' . "\n"
+            . 'router_generate_proxy_config() { echo rendered; }; router_reload_proxy() { echo reloaded; }' . "\n"
             . 'PROJECT_ROOT=/home/dev/shop; ( set -e; router_attach_project; echo "went on" )');
 
         self::assertSame(["ERROR Could not write the local router's entry for shop.test; the one before is kept.", 'rendered', 'reloaded', 'went on'], $out);
