@@ -3564,12 +3564,18 @@ server_start_wait_for_app() {
 # (Observatory, Explorer, Workbench) refuse a bare localhost from the Docker
 # gateway, which is what a same-host proxy's upstream is called (core
 # ThisMachine, tk-dev-surfaces-behind-a-proxy-without-xff). The label is the
-# project name Compose runs under, as one DNS label: .env's
-# COMPOSE_PROJECT_NAME first (env_export_compose_context exports it over the
-# caller's, in run_compose's subshell), then the caller's, then the directory.
+# project name Compose runs under, as one DNS label. env_export_compose_context
+# exports .env's COMPOSE_PROJECT_NAME over the caller's in run_compose's
+# subshell, even an empty one, and Compose then falls back to the directory.
+# So: the file's value when the file names the key, else the caller's, and
+# the directory when either is empty.
 project_localhost_url() {
-    _plu="$(env_val COMPOSE_PROJECT_NAME "")"
-    _plu="$(printf '%s' "${_plu:-${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_ROOT")}}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-63 | sed 's/-*$//')"
+    if env_merged_lines 2>/dev/null | grep -qE '^[[:space:]]*COMPOSE_PROJECT_NAME[[:space:]]*='; then
+        _plu="$(env_val COMPOSE_PROJECT_NAME "")"
+    else
+        _plu="${COMPOSE_PROJECT_NAME:-}"
+    fi
+    _plu="$(printf '%s' "${_plu:-$(basename "$PROJECT_ROOT")}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-63 | sed 's/-*$//')"
     printf 'http://%s.localhost:%s' "${_plu:-app}" "$1"
 }
 

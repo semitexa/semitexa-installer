@@ -26,6 +26,8 @@ final class ServerStartPrintsTheLocalhostNameTest extends TestCase
         // env_export_compose_context exports over the caller's.
         yield ".env's compose project name" => ['', '/work/checkout', 'http://shop.localhost:9507', 'COMPOSE_PROJECT_NAME=shop'];
         yield ".env's name over the caller's" => ['caller', '/work/checkout', 'http://shop.localhost:9507', 'COMPOSE_PROJECT_NAME="shop"'];
+        // Round 2: an empty file value is exported too, and Compose then uses the directory.
+        yield ".env's empty name over the caller's" => ['caller', '/work/checkout', 'http://checkout.localhost:9507', 'COMPOSE_PROJECT_NAME='];
         yield 'the compose project name first' => ['My_Shop', '/work/anything', 'http://my-shop.localhost:9507'];
         yield 'nothing usable' => ['---', '/work/x', 'http://app.localhost:9507'];
         yield 'longer than a DNS label' => [str_repeat('a', 70), '/work/x', 'http://' . str_repeat('a', 63) . '.localhost:9507'];
