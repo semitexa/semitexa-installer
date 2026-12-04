@@ -2195,12 +2195,16 @@ router_drop_stopped_project() {
 # As the prod edge (docker/edge/Caddyfile, semitexa_proxy): the client the
 # router saw, and open SSE streams kept through a reload. Caddy passes the Host
 # on as it came and sets X-Forwarded-Host and -Proto itself (a header_up for
-# them is "unnecessary" in its log).
+# them is "unnecessary" in its log). No Via: Caddy adds "1.1 Caddy" to the
+# request, nginx added none, and the app refuses a dev surface to a request
+# that came through another proxy (core ThisMachine), so *.test opened no
+# Observatory (measured on this machine's router).
 router_proxy_site_block() {
     cat <<EOF
 http://$1 {
 	reverse_proxy $2 {
 		header_up X-Forwarded-For {client_ip}
+		header_up -Via
 		stream_close_delay 5m
 	}
 }

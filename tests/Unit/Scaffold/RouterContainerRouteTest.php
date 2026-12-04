@@ -146,6 +146,9 @@ final class RouterContainerRouteTest extends TestCase
         self::assertStringContainsString(":80 {\n\trespond \"Semitexa local router: domain is not registered or its upstream is unavailable.\" 404\n}", $main);
         self::assertStringContainsString("- \"127.0.0.1:80:80\"\n", $compose, 'this machine only');
         self::assertStringContainsString('http://shop.test {', $this->domains());
+        // Caddy adds Via: 1.1 Caddy to the request, nginx added none, and the app
+        // refuses a dev surface to a request through another proxy (core ThisMachine).
+        self::assertStringContainsString("\treverse_proxy host.docker.internal:9507 {\n\t\theader_up X-Forwarded-For {client_ip}\n\t\theader_up -Via\n", $this->domains());
     }
 
     /**
