@@ -3517,6 +3517,29 @@ server_start_config_warnings() {
     fi
 }
 
+# This host's own IPv4 address: the source of its default route. Empty where
+# it cannot be read (no ip, as on macOS), and then nothing is warned.
+host_primary_address() {
+    command -v ip >/dev/null 2>&1 || return 0
+    ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9][0-9.]*\).*/\1/p' | head -n 1
+}
+
+# Dev mode on a host with a public address (tk-dev-surfaces-behind-a-proxy-without-xff).
+# The developer tools answer this machine only, but a proxy on the same host
+# that forwards a local name and no X-Forwarded-For cannot be told apart from
+# a browser here. A warning, not a gate (Fable): a trial VM runs dev on purpose.
+dev_surfaces_public_host_warning() {
+    [ "$(env_val APP_ENV prod)" = "dev" ] || return 0
+    [ "$(env_val SEMITEXA_DEV_SURFACES '' | tr 'A-Z' 'a-z')" = "off" ] && return 0
+    _addr="$(host_primary_address)"
+    case "$_addr" in
+        ''|10.*|127.*|169.254.*|192.168.*) return 0 ;;
+        172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+        100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 0 ;;
+    esac
+    warn "APP_ENV=dev on a host with the public address $_addr. The developer tools (/__observatory, the Workbench, the source) open to this machine only, but a proxy on this host that forwards a local name without X-Forwarded-For makes every visitor this machine. On a server set APP_ENV=prod, or SEMITEXA_DEV_SURFACES=off in .env."
+}
+
 # 0 when the app answers GET /health with 200, asked inside its container; 1
 # otherwise. Core holds every request, /health included, at its worker boot gate,
 # so a 200 means a worker booted: an open port alone does not (review,
@@ -3616,6 +3639,7 @@ cmd_server_start() {
     [ -n "$_overlays" ] && info "Compose files: $_overlays"
 
     server_start_config_warnings
+    dev_surfaces_public_host_warning
 
     # ── Pre-flight Checks (Proxy & DNS) ──────────────────────────────
     if project_has_shared_domains; then
