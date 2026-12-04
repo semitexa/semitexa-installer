@@ -3559,6 +3559,17 @@ server_start_wait_for_app() {
     return 1
 }
 
+# The direct URL a browser on this machine opens: http://<project>.localhost:<port>.
+# Browsers resolve *.localhost to loopback themselves, and the dev surfaces
+# (Observatory, Explorer, Workbench) refuse a bare localhost from the Docker
+# gateway, which is what a same-host proxy's upstream is called (core
+# ThisMachine, tk-dev-surfaces-behind-a-proxy-without-xff). The label is the
+# compose project name, or the directory's, as one DNS label.
+project_localhost_url() {
+    _plu="$(printf '%s' "${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_ROOT")}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-63 | sed 's/-*$//')"
+    printf 'http://%s.localhost:%s' "${_plu:-app}" "$1"
+}
+
 cmd_server_start() {
     printf "\n%s%s Semitexa — Starting Environment %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
 
@@ -3657,16 +3668,17 @@ cmd_server_start() {
     success "Semitexa environment started!"
 
     # Show project-specific URLs. Shared-router (.test) domains take priority;
-    # fall back to http://localhost:<port> when no domains are registered.
+    # fall back to http://<project>.localhost:<port> when no domains are registered.
+    _direct="$(project_localhost_url "$_port")"
     if project_has_shared_domains; then
         info "App URLs:"
         router_list_project_domains | while IFS= read -r _dom; do
             [ -n "$_dom" ] || continue
             printf "          ${C_GREEN}http://%s${C_RESET}\n" "$_dom"
         done
-        printf "          ${C_CYAN}http://localhost:%s${C_RESET} (direct)\n" "$_port"
+        printf "          ${C_CYAN}%s${C_RESET} (direct)\n" "$_direct"
     else
-        info "App:  ${C_GREEN}http://localhost:${_port}${C_RESET}"
+        info "App:  ${C_GREEN}${_direct}${C_RESET}"
     fi
     info "Logs: docker compose logs -f"
     info "Stop: bin/semitexa server:stop"
