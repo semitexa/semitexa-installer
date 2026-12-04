@@ -1998,18 +1998,13 @@ EOF
 
     { printf '' > "$_rn_domains"; } 2>/dev/null || _rn_ok=0
     _router_nets="$(router_proxy_networks)"
-    # The running containers, read once (tk-router-renders-from-labels): the
-    # name, port, networks and domains that docker-compose.router.yml puts on
-    # its app, then the project's directory. One line each, split on |, which
-    # none of the first four can hold; a field may be empty, which IFS
-    # whitespace would close up. The directory comes last and takes the rest.
-    # A docker that did not answer leaves the registry alone, as before.
-    _rn_running='' _rn_docker=0
-    if _rn_running="$(docker ps --format '{{.Names}}|{{.Label "semitexa.router.port"}}|{{.Networks}}|{{.Label "semitexa.router.domains"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)"; then
+    # The directories of the projects with a container running, read once
+    # (tk-router-renders-from-labels). A docker that did not answer leaves
+    # the registry alone, as before.
+    _rn_roots='' _rn_docker=0
+    if _rn_roots="$(docker ps --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)"; then
         _rn_docker=1
     fi
-    _rn_roots="$(printf '%s\n' "$_rn_running" | cut -d'|' -f5-)"
-    _rn_rendered=''
     for _entry in "$ROUTER_REGISTRY_DIR"/*.env; do
         [ -f "$_entry" ] || continue
         DOMAIN='' PROJECT_ROOT='' COMPOSE_PROJECT_NAME='' UPSTREAM_HOST='' UPSTREAM_PORT='' MODE='' UPDATED_AT=''
@@ -2038,10 +2033,6 @@ EOF
             && ! printf '%s\n' "$_rn_roots" | grep -Fx -- "$PROJECT_ROOT" >/dev/null 2>&1; then
             continue
         fi
-        DOMAIN="$(printf '%s' "$DOMAIN" | tr '[:upper:]' '[:lower:]')"
-        printf '%s\n' "$_rn_rendered" | grep -Fx -- "$DOMAIN" >/dev/null 2>&1 && continue
-        _rn_rendered="$_rn_rendered
-$DOMAIN"
         case "$UPSTREAM_CONTAINER" in *[!A-Za-z0-9_.-]*) UPSTREAM_CONTAINER='' ;; esac
         UPSTREAM_CONTAINER_PORT="$(router_port_normalize "$UPSTREAM_CONTAINER_PORT")" || UPSTREAM_CONTAINER_PORT=
         # Into the app's container over its own network when the router is on
@@ -2058,34 +2049,6 @@ $DOMAIN"
         fi
         router_nginx_server_block "$DOMAIN" "$_route" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
     done
-    # A domain on a running app's label that no entry routes: into the app
-    # over a network the router shares with it, else through the host port
-    # (tk-router-renders-from-labels). Labels are data: a domain, a name or a
-    # port that is not one is left out, as an entry's would be.
-    while IFS='|' read -r _rl_name _rl_port _rl_nets _rl_domains _rl_root; do
-        [ -n "$_rl_domains" ] || continue
-        _rl_port="$(router_port_normalize "$_rl_port")" || continue
-        case "$_rl_name" in ''|*[!A-Za-z0-9_.-]*) continue ;; esac
-        _rl_route="proxy_pass http://host.docker.internal:$_rl_port;"
-        for _rl_net in $(printf '%s' "$_rl_nets" | tr ',' ' '); do
-            if printf '%s\n' "$_router_nets" | grep -Fx -- "$_rl_net" >/dev/null 2>&1; then
-                _rl_route="resolver 127.0.0.11 valid=5s ipv6=off;
-        set \$semitexa_upstream $_rl_name;
-        proxy_pass http://\$semitexa_upstream:$_rl_port;"
-                break
-            fi
-        done
-        for _rl_domain in $(printf '%s' "$_rl_domains" | tr ',' ' '); do
-            _rl_domain="$(printf '%s' "$_rl_domain" | tr '[:upper:]' '[:lower:]')"
-            router_validate_domain "$_rl_domain" || continue
-            printf '%s\n' "$_rn_rendered" | grep -Fx -- "$_rl_domain" >/dev/null 2>&1 && continue
-            _rn_rendered="$_rn_rendered
-$_rl_domain"
-            router_nginx_server_block "$_rl_domain" "$_rl_route" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
-        done
-    done <<EOF
-$_rn_running
-EOF
     PROJECT_ROOT="$_saved_project_root"
     if [ -n "$_saved_cpn_set" ]; then COMPOSE_PROJECT_NAME="$_saved_cpn"; else unset COMPOSE_PROJECT_NAME; fi
     _rn_st=1

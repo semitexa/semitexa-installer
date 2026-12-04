@@ -10,12 +10,15 @@ use PHPUnit\Framework\TestCase;
 /**
  * ep-local-router-on-caddy, step 3 (tk-router-renders-from-labels).
  *
- * The router config is rendered from the running containers, together with
- * the registry. A project on docker-compose.router.yml is routed while its
- * app runs. Stopped, its domains answer the router's 404, not a 502. A domain
- * only its label names is routed too. A project without the overlay (an older
- * scaffold) keeps its entry as before. Driven against a stub docker; the
- * functions are the script's own.
+ * The router config is rendered from the registry and the running
+ * containers. A project on docker-compose.router.yml is routed while one of
+ * its containers runs; stopped, its domains answer the router's 404, not a
+ * 502. A project without the overlay (an older scaffold) keeps its entry as
+ * before. A domain only a label names is not routed in this step: the
+ * registry still holds what local-domain:remove took away (review,
+ * installer#149), so the label becomes the source when the registry goes
+ * (tk-router-registry-removed). Driven against a stub docker; the functions
+ * are the script's own.
  */
 final class RouterRendersFromLabelsTest extends TestCase
 {
@@ -66,7 +69,7 @@ final class RouterRendersFromLabelsTest extends TestCase
     public function a_stopped_project_on_the_overlay_has_no_route_and_an_older_one_keeps_its_own(): void
     {
         // Only shop runs; blog (overlay) and old (no overlay) are stopped.
-        $this->ps("shop-app-1|9507|shop_default|shop.test|{$this->root}/shop\nshop-mysql-1|||| {$this->root}/shop-not-a-root\n");
+        $this->ps("{$this->root}/shop\n\n{$this->root}/shop-not-a-root\n");
 
         $this->runScript('router_generate_nginx_config');
         $conf = $this->domains();
@@ -74,43 +77,22 @@ final class RouterRendersFromLabelsTest extends TestCase
         self::assertStringContainsString("server_name shop.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9507;", $conf, 'a running project keeps its entry\'s route');
         self::assertStringNotContainsString('blog.test', $conf, 'a stopped project on the overlay answers 404');
         self::assertStringContainsString("server_name old.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9700;", $conf, 'a project without the overlay keeps its entry, stopped or not');
-        self::assertSame(1, substr_count($conf, 'server_name shop.test;'), 'the label does not route a domain its entry already routes');
     }
 
+    // verify:accept-test-change the label-only routing these checks held is cut from this step (CodeRabbit Major, installer#149: it undid local-domain:remove); it returns with tk-router-registry-removed
     #[Test]
-    public function a_domain_only_the_label_names_is_routed_into_the_app_or_through_the_host_port(): void
+    public function a_domain_only_a_label_names_is_not_routed_yet(): void
     {
-        $this->ps(
-            "shop-app-1|9507|bridge,shop_default|Shop.test,admin.shop.test|{$this->root}/shop\n"
-            . "blog-app-1|9600|blog_default|api.blog.test|{$this->root}/blog\n",
-        );
+        // local-domain:remove took a domain out of the registry while the
+        // running app's label still names it: the render reads the label of
+        // no container, so the removal holds (review, installer#149).
+        $this->ps("{$this->root}/shop\n");
 
         $this->runScript('router_generate_nginx_config');
         $conf = $this->domains();
 
-        self::assertStringContainsString("server_name admin.shop.test;\n\n    location / {\n        resolver 127.0.0.11 valid=5s ipv6=off;\n        set \$semitexa_upstream shop-app-1;\n        proxy_pass http://\$semitexa_upstream:9507;", $conf, 'the router shares shop_default with the app');
-        self::assertStringContainsString("server_name api.blog.test;\n\n    location / {\n        proxy_pass http://host.docker.internal:9600;", $conf, 'no shared network: the host port');
-        self::assertStringContainsString('server_name blog.test;', $conf, 'blog runs, so its entry routes again');
-        self::assertSame(1, substr_count($conf, 'server_name shop.test;'), 'the same domain in another case is the same domain');
-    }
-
-    #[Test]
-    public function a_label_that_is_not_a_domain_a_name_or_a_port_routes_nothing(): void
-    {
-        $this->ps(
-            "shop-app-1|9507|shop_default|evil.test;return 200,example.com,ok.test|{$this->root}/shop\n"
-            . "bad name|9507|shop_default|name.test|{$this->root}/shop\n"
-            . "shop-app-2|99999|shop_default|port.test|{$this->root}/shop\n"
-            . "shop-app-3||shop_default|none.test|{$this->root}/shop\n",
-        );
-
-        $this->runScript('router_generate_nginx_config');
-        $conf = $this->domains();
-
-        self::assertStringContainsString('server_name ok.test;', $conf);
-        foreach (['evil.test', 'example.com', 'return 200', 'name.test', 'port.test', 'none.test'] as $left) {
-            self::assertStringNotContainsString($left, $conf, $left);
-        }
+        self::assertStringContainsString('server_name shop.test;', $conf);
+        self::assertStringNotContainsString('semitexa.router.domains', (string) file_get_contents($this->log), 'the render does not read the domains label');
     }
 
     #[Test]
@@ -127,14 +109,18 @@ final class RouterRendersFromLabelsTest extends TestCase
     #[Test]
     public function server_stop_renders_after_down_and_the_stopped_domains_go(): void
     {
-        $this->ps("shop-app-1|9507|shop_default|shop.test|{$this->root}/shop\nblog-app-1|9600|blog_default|blog.test|{$this->root}/blog\n");
+        $this->ps("{$this->root}/shop\n{$this->root}/blog\n");
         $this->runScript('router_generate_nginx_config');
         self::assertStringContainsString('server_name shop.test;', $this->domains(), 'routed while it runs');
 
         // shop stops: its app is gone from `ps`.
-        $this->ps("blog-app-1|9600|blog_default|blog.test|{$this->root}/blog\n");
+        $this->ps("{$this->root}/blog\n");
         $this->runScript('router_drop_stopped_project', '', 'shop');
-        self::assertStringNotContainsString('shop.test', $this->domains());
+        $after = $this->domains();
+        // Read first: an emptied config would also hold no shop.test (review, installer#149).
+        self::assertStringContainsString('server_name blog.test;', $after, 'a running project keeps its route');
+        self::assertStringContainsString('server_name old.test;', $after, 'a project without the overlay keeps its route');
+        self::assertStringNotContainsString('shop.test', $after);
         self::assertStringContainsString("exec semitexa-router-proxy nginx -s reload\n", (string) file_get_contents($this->log));
 
         $script = (string) file_get_contents(self::SCRIPT);
