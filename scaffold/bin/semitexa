@@ -2111,17 +2111,17 @@ router_render_and_reload_locked() {
 # After server:stop: the project is marked, the router renders again under the
 # lock, and its domains answer the router's 404 instead of a 502. Only a
 # project on docker-compose.router.yml: any other keeps its entries, stopped
-# or not. The render is tried once: a stop does not wait on another start, and
-# the next render leaves the domains out then.
+# or not. The lock is waited for: a render that read the project before its
+# mark holds the lock until its config is in place, and this render, after
+# it, is the last (review, installer#149). Without the lock in the wait, the
+# mark stays and the next render leaves the domains out.
 router_drop_stopped_project() {
     [ -f "$PROJECT_ROOT/docker-compose.router.yml" ] || return 0
     project_has_shared_domains || return 0
     _dsp="$(router_stopped_mark "$PROJECT_ROOT")"
     { mkdir -p "${_dsp%/*}" && printf '%s' "$PROJECT_ROOT" > "$_dsp"; } 2>/dev/null || return 0
     docker inspect semitexa-router-proxy >/dev/null 2>&1 || return 0
-    router_lock_acquire 1 || return 0
-    if router_generate_nginx_config; then router_reload_proxy; fi
-    router_lock_release
+    router_render_and_reload_locked
 }
 
 # One nginx server block: the domain ($1) and the lines that route it ($2).

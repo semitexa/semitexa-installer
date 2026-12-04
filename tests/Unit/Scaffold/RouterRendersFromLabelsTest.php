@@ -130,6 +130,25 @@ final class RouterRendersFromLabelsTest extends TestCase
     }
 
     #[Test]
+    public function a_stop_waits_for_the_lock_and_renders_after_the_mark_is_written(): void
+    {
+        // CodeRabbit, installer#149: blog's attach render holds the lock and
+        // read shop before the mark. A stop that tried the lock once gave up,
+        // and blog installed a config with shop in it. The stop waits, then
+        // renders with its mark written, so its render is the last.
+        $renders = $this->root . '/renders';
+        $this->runScript(
+            'router_lock_acquire() { printf "acquire args=[%s]\n" "$*" >> ' . escapeshellarg($renders) . '; ROUTER_LOCK_HELD=1; }; '
+            . 'router_lock_release() { echo release >> ' . escapeshellarg($renders) . '; ROUTER_LOCK_HELD=; }; '
+            . 'router_generate_nginx_config() { [ -f ' . escapeshellarg($this->mark('shop')) . ' ] && echo "render marked" >> ' . escapeshellarg($renders) . '; }; '
+            . 'router_drop_stopped_project',
+            'shop',
+        );
+
+        self::assertSame("acquire args=[]\nrender marked\nrelease\n", (string) file_get_contents($renders), 'waited for (no single try), rendered with the mark, released');
+    }
+
+    #[Test]
     public function the_render_asks_docker_nothing_about_who_runs(): void
     {
         $this->runScript('router_generate_nginx_config');
