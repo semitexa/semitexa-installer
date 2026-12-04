@@ -1998,6 +1998,18 @@ EOF
 
     { printf '' > "$_rn_domains"; } 2>/dev/null || _rn_ok=0
     _router_nets="$(router_proxy_networks)"
+    # The running containers, read once (tk-router-renders-from-labels): the
+    # name, port, networks and domains that docker-compose.router.yml puts on
+    # its app, then the project's directory. One line each, split on |, which
+    # none of the first four can hold; a field may be empty, which IFS
+    # whitespace would close up. The directory comes last and takes the rest.
+    # A docker that did not answer leaves the registry alone, as before.
+    _rn_running='' _rn_docker=0
+    if _rn_running="$(docker ps --format '{{.Names}}|{{.Label "semitexa.router.port"}}|{{.Networks}}|{{.Label "semitexa.router.domains"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)"; then
+        _rn_docker=1
+    fi
+    _rn_roots="$(printf '%s\n' "$_rn_running" | cut -d'|' -f5-)"
+    _rn_rendered=''
     for _entry in "$ROUTER_REGISTRY_DIR"/*.env; do
         [ -f "$_entry" ] || continue
         DOMAIN='' PROJECT_ROOT='' COMPOSE_PROJECT_NAME='' UPSTREAM_HOST='' UPSTREAM_PORT='' MODE='' UPDATED_AT=''
@@ -2017,6 +2029,19 @@ EOF
             continue
         fi
         UPSTREAM_PORT="$ROUTE_PORT"
+        # A project with docker-compose.router.yml names its domains on its
+        # running app: with none of its containers running, it has no route,
+        # and the domain answers the router's 404 rather than a 502
+        # (tk-router-renders-from-labels). A project without the overlay keeps
+        # its entry, stopped or not, as before.
+        if [ "$_rn_docker" -eq 1 ] && [ -n "$PROJECT_ROOT" ] && [ -f "$PROJECT_ROOT/docker-compose.router.yml" ] \
+            && ! printf '%s\n' "$_rn_roots" | grep -Fx -- "$PROJECT_ROOT" >/dev/null 2>&1; then
+            continue
+        fi
+        DOMAIN="$(printf '%s' "$DOMAIN" | tr '[:upper:]' '[:lower:]')"
+        printf '%s\n' "$_rn_rendered" | grep -Fx -- "$DOMAIN" >/dev/null 2>&1 && continue
+        _rn_rendered="$_rn_rendered
+$DOMAIN"
         case "$UPSTREAM_CONTAINER" in *[!A-Za-z0-9_.-]*) UPSTREAM_CONTAINER='' ;; esac
         UPSTREAM_CONTAINER_PORT="$(router_port_normalize "$UPSTREAM_CONTAINER_PORT")" || UPSTREAM_CONTAINER_PORT=
         # Into the app's container over its own network when the router is on
@@ -2031,22 +2056,36 @@ EOF
         set \$semitexa_upstream $UPSTREAM_CONTAINER;
         proxy_pass http://\$semitexa_upstream:$UPSTREAM_CONTAINER_PORT;"
         fi
-        cat 2>/dev/null >> "$_rn_domains" <<EOF || _rn_ok=0
-server {
-    listen 80;
-    server_name $DOMAIN;
-
-    location / {
-        $_route
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-}
-
-EOF
+        router_nginx_server_block "$DOMAIN" "$_route" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
     done
+    # A domain on a running app's label that no entry routes: into the app
+    # over a network the router shares with it, else through the host port
+    # (tk-router-renders-from-labels). Labels are data: a domain, a name or a
+    # port that is not one is left out, as an entry's would be.
+    while IFS='|' read -r _rl_name _rl_port _rl_nets _rl_domains _rl_root; do
+        [ -n "$_rl_domains" ] || continue
+        _rl_port="$(router_port_normalize "$_rl_port")" || continue
+        case "$_rl_name" in ''|*[!A-Za-z0-9_.-]*) continue ;; esac
+        _rl_route="proxy_pass http://host.docker.internal:$_rl_port;"
+        for _rl_net in $(printf '%s' "$_rl_nets" | tr ',' ' '); do
+            if printf '%s\n' "$_router_nets" | grep -Fx -- "$_rl_net" >/dev/null 2>&1; then
+                _rl_route="resolver 127.0.0.11 valid=5s ipv6=off;
+        set \$semitexa_upstream $_rl_name;
+        proxy_pass http://\$semitexa_upstream:$_rl_port;"
+                break
+            fi
+        done
+        for _rl_domain in $(printf '%s' "$_rl_domains" | tr ',' ' '); do
+            _rl_domain="$(printf '%s' "$_rl_domain" | tr '[:upper:]' '[:lower:]')"
+            router_validate_domain "$_rl_domain" || continue
+            printf '%s\n' "$_rn_rendered" | grep -Fx -- "$_rl_domain" >/dev/null 2>&1 && continue
+            _rn_rendered="$_rn_rendered
+$_rl_domain"
+            router_nginx_server_block "$_rl_domain" "$_rl_route" >> "$_rn_domains" 2>/dev/null || _rn_ok=0
+        done
+    done <<EOF
+$_rn_running
+EOF
     PROJECT_ROOT="$_saved_project_root"
     if [ -n "$_saved_cpn_set" ]; then COMPOSE_PROJECT_NAME="$_saved_cpn"; else unset COMPOSE_PROJECT_NAME; fi
     _rn_st=1
@@ -2060,6 +2099,40 @@ EOF
     [ "$_rn_st" -ne 2 ] || return 1
     warn "Could not write the shared router's nginx config in $ROUTER_NGINX_DIR: the router keeps the config it had, without what was registered or moved since. Free space there or make it writable, then run this again."
     return 1
+}
+
+# After server:stop: the router renders again, and this project's domains,
+# whose app no longer runs, answer its 404 instead of a 502
+# (tk-router-renders-from-labels). Only a project on docker-compose.router.yml:
+# the router keeps any other project's entry, stopped or not. Tried once under
+# the lock: a stop does not wait on another start, and the next render drops
+# the domains then.
+router_drop_stopped_project() {
+    [ -f "$PROJECT_ROOT/docker-compose.router.yml" ] || return 0
+    project_has_shared_domains || return 0
+    docker inspect semitexa-router-proxy >/dev/null 2>&1 || return 0
+    router_lock_acquire 1 || return 0
+    if router_generate_nginx_config; then router_reload_proxy; fi
+    router_lock_release
+}
+
+# One nginx server block: the domain ($1) and the lines that route it ($2).
+router_nginx_server_block() {
+    cat <<EOF
+server {
+    listen 80;
+    server_name $1;
+
+    location / {
+        $2
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+}
+
+EOF
 }
 
 # Puts a rendered file ($1) in place of the one the router reads ($2). Written
@@ -3603,6 +3676,7 @@ cmd_server_stop() {
     # shellcheck disable=SC2086
     $_compose $_overlays down --remove-orphans
     success "Semitexa environment stopped."
+    router_drop_stopped_project
 
     for _pidfile in "$PROJECT_ROOT/var/swoole.pid" "$PROJECT_ROOT/var/run/semitexa.pid"; do
         if [ -f "$_pidfile" ]; then
