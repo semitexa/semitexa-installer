@@ -3564,9 +3564,12 @@ server_start_wait_for_app() {
 # (Observatory, Explorer, Workbench) refuse a bare localhost from the Docker
 # gateway, which is what a same-host proxy's upstream is called (core
 # ThisMachine, tk-dev-surfaces-behind-a-proxy-without-xff). The label is the
-# compose project name, or the directory's, as one DNS label.
+# project name Compose runs under, as one DNS label: .env's
+# COMPOSE_PROJECT_NAME first (env_export_compose_context exports it over the
+# caller's, in run_compose's subshell), then the caller's, then the directory.
 project_localhost_url() {
-    _plu="$(printf '%s' "${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_ROOT")}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-63 | sed 's/-*$//')"
+    _plu="$(env_val COMPOSE_PROJECT_NAME "")"
+    _plu="$(printf '%s' "${_plu:-${COMPOSE_PROJECT_NAME:-$(basename "$PROJECT_ROOT")}}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//' | cut -c1-63 | sed 's/-*$//')"
     printf 'http://%s.localhost:%s' "${_plu:-app}" "$1"
 }
 

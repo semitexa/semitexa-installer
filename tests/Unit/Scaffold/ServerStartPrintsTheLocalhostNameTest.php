@@ -18,10 +18,14 @@ final class ServerStartPrintsTheLocalhostNameTest extends TestCase
 {
     private const SCRIPT = __DIR__ . '/../../../scaffold/bin/semitexa';
 
-    /** @return iterable<string, array{string, string, string}> */
+    /** @return iterable<string, array{string, string, string, 2?: string}> */
     public static function names(): iterable
     {
         yield 'the directory, a dot in it' => ['', '/work/semitexa.dev', 'http://semitexa-dev.localhost:9507'];
+        // Review, installer#150: Compose runs under .env's name, which
+        // env_export_compose_context exports over the caller's.
+        yield ".env's compose project name" => ['', '/work/checkout', 'http://shop.localhost:9507', 'COMPOSE_PROJECT_NAME=shop'];
+        yield ".env's name over the caller's" => ['caller', '/work/checkout', 'http://shop.localhost:9507', 'COMPOSE_PROJECT_NAME="shop"'];
         yield 'the compose project name first' => ['My_Shop', '/work/anything', 'http://my-shop.localhost:9507'];
         yield 'nothing usable' => ['---', '/work/x', 'http://app.localhost:9507'];
         yield 'longer than a DNS label' => [str_repeat('a', 70), '/work/x', 'http://' . str_repeat('a', 63) . '.localhost:9507'];
@@ -30,13 +34,21 @@ final class ServerStartPrintsTheLocalhostNameTest extends TestCase
 
     #[Test]
     #[DataProvider('names')]
-    public function the_direct_url_is_a_localhost_name_for_the_project(string $composeName, string $root, string $expected): void
+    public function the_direct_url_is_a_localhost_name_for_the_project(string $composeName, string $root, string $expected, string $env = ''): void
     {
+        if ($env !== '') {
+            $root = sys_get_temp_dir() . '/semitexa-localhost-name-' . bin2hex(random_bytes(4)) . '/' . basename($root);
+            mkdir($root, 0755, true);
+            file_put_contents($root . '/.env', $env . "\n");
+        }
         $script = 'SEMITEXA_BIN_SOURCE_ONLY=1; . ' . escapeshellarg((string) realpath(self::SCRIPT)) . "\n"
             . 'PROJECT_ROOT=' . escapeshellarg($root) . "\n"
             . ($composeName === '' ? 'unset COMPOSE_PROJECT_NAME' : 'COMPOSE_PROJECT_NAME=' . escapeshellarg($composeName)) . "\n"
             . "project_localhost_url 9507\n";
         exec('sh -c ' . escapeshellarg($script) . ' 2>&1', $output, $status);
+        if ($env !== '') {
+            exec('rm -rf ' . escapeshellarg(dirname($root)));
+        }
 
         self::assertSame(0, $status, implode("\n", $output));
         self::assertSame($expected, implode("\n", $output));
