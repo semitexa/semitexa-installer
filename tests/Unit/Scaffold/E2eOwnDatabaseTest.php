@@ -77,11 +77,13 @@ final class E2eOwnDatabaseTest extends TestCase
         }
         // migrations: the E2E database's sync history stays out of the project's (tk-e2e-run-leaves-sync-history).
         // Absolute: Compose v2.x hands a relative `run -v` to the daemon as a volume name (tk-e2e-mounts-on-older-compose).
+        // A temp dir the fallback covers (whitespace, glob, colon) gets the relative form instead (review, installer#148).
+        $base = preg_match('/[\s*?\[:]/', $root) === 1 ? './var/e2e' : $root . '/var/e2e';
         foreach (['run', 'runtime', 'cache', 'lock', 'log', 'tmp', 'migrations'] as $dir) {
-            self::assertStringContainsString("-v {$root}/var/e2e/{$dir}:/var/www/html/var/{$dir}", $args);
+            self::assertStringContainsString("-v {$base}/{$dir}:/var/www/html/var/{$dir}", $args);
         }
         self::assertStringNotContainsString('/var/www/html/var/storage', $args, 'project data under var/ stays shared');
-        self::assertStringNotContainsString('-v ./', $args);
+        self::assertStringNotContainsString($base === './var/e2e' ? '-v /' : '-v ./', $args, 'one form for every dir');
     }
 
     /**
