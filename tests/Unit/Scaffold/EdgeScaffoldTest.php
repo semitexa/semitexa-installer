@@ -249,6 +249,12 @@ final class EdgeScaffoldTest extends TestCase
         self::assertStringNotContainsString('semitexa_tls', $app[1]);
         self::assertStringNotContainsString('tls ', $app[1]);
         self::assertSame(2, substr_count((string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'), '#     import semitexa_tls'), 'both examples import it');
+        // An issuer alone makes no connection policy (caddy 2.10.2 drops it, and
+        // the origin certificate answered: CodeRabbit on installer#153), so the
+        // README does not let a bare tls block stand in for semitexa_tls.
+        $readme = (string) file_get_contents($this->root . '/docker/edge/sites/README.caddy');
+        self::assertStringContainsString('an issuer alone makes no policy', $readme);
+        self::assertStringNotContainsString('needs nothing more', $readme);
         // A dev-tools path answers as any unknown path does: an empty 404 of
         // the edge's own told it apart (shadow:probe through the edge, measured).
         self::assertMatchesRegularExpression('/^\t\trewrite @shadow_devtools \/__semitexa-not-found$/m', $site[1]);
