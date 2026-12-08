@@ -1,0 +1,4 @@
+# The origin certificate for EDGE_SHADOW=on (docker/edge/shadow/on.caddy):
+# cert.pem and key.pem go here, and the key never goes into git.
+*
+!.gitignore

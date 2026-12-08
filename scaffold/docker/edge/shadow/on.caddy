@@ -1,0 +1,67 @@
+# EDGE_SHADOW=on: the edge also answers ANY other host, for an app that serves
+# a pool of domains in shadow mode (SHADOW_HOSTS in the app's .env) and adds
+# them at runtime. EDGE_DOMAINS and sites/*.caddy keep their own blocks: Caddy
+# matches a named host before this catch-all, whatever the order.
+#
+# No certificate is asked for per host: a domain added at runtime would wait
+# for Let's Encrypt, and an open catch-all would let anyone make the edge ask
+# for any name. The catch-all serves one certificate, the origin's, from
+# docker/edge/origin/cert.pem and key.pem, which a CDN in front accepts:
+# Cloudflare's SSL mode "Full" takes any certificate, "Full (strict)" one from
+# its Origin CA covering the pool's zones. Without those two files the edge
+# does not start.
+#
+# That certificate goes to ANY name and to a client that sends none: a scanner
+# of the server's bare address reads the names in it, and with them where the
+# origin of those zones is. The CDN holds the visitor's TLS, and the origin is
+# meant to be reached through it alone: let only the CDN's addresses reach 443
+# (Cloudflare's ranges, as in trust/cloudflare.caddy) or turn on Cloudflare's
+# Authenticated Origin Pulls. Under "Full" use a certificate that names nothing
+# of the pool. It must never name an EDGE_DOMAINS or sites/*.caddy host
+# exactly: Caddy would serve it for that host in place of the host's own.
+# A named site keeps its own certificate through a TLS policy of its own:
+# EDGE_DOMAINS has one, a site in sites/*.caddy imports semitexa_tls or sets
+# protocols in a tls block of its own (an issuer alone makes no policy).
+https:// {
+	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem
+	# Caddy names itself twice: a Server header on what it writes, and a Via
+	# header on what it proxies. A shadow host names nothing; the app's own
+	# Server header (SHADOW_SERVER_HEADER) still comes through.
+	header -Server
+	header {
+		-Via
+		defer
+	}
+	route {
+		# "console.example." is the console to the app, which drops a trailing
+		# dot, but no named site here: it would reach the console without the
+		# project's routes/*.caddy rules. A name with one ends here.
+		@trailing_dot expression {host}.endsWith(".")
+		abort @trailing_dot
+		# The guard answers a dev-tools path with an empty 404 of its own, which
+		# an unknown path does not get: told apart, the path names the framework.
+		# Here such a path goes to the app as one that does not exist, and gets
+		# the very answer any unknown path gets. It never reaches the tool.
+		@shadow_devtools {
+			path /__* /metrics /metrics/*
+			not path /__semitexa*
+		}
+		rewrite @shadow_devtools /__semitexa-not-found
+		import semitexa_guard
+		import semitexa_proxy
+	}
+	# An error the edge writes itself (the app down: 502) skips the header
+	# rules above and carried "Server: Caddy". It answers with no body and no
+	# Server header.
+	handle_errors {
+		header -Server
+		respond "" {err.status_code}
+	}
+}
+
+# Plain HTTP to any other host goes to HTTPS. A CDN in SSL mode "Flexible"
+# talks HTTP to the origin and would loop here: use "Full".
+http:// {
+	header -Server
+	redir https://{host}{uri} permanent
+}

@@ -211,6 +211,74 @@ final class EdgeScaffoldTest extends TestCase
     }
 
     #[Test]
+    public function a_pool_of_shadow_hosts_is_answered_only_when_edge_shadow_is_on(): void
+    {
+        $caddyfile = (string) file_get_contents($this->root . '/docker/edge/Caddyfile');
+        $edge = (string) file_get_contents($this->root . '/docker-compose.edge.yml');
+        $on = (string) file_get_contents($this->root . '/docker/edge/shadow/on.caddy');
+        $off = (string) file_get_contents($this->root . '/docker/edge/shadow/off.caddy');
+
+        // The edge served EDGE_DOMAINS alone, so a domain a shadow-mode app adds
+        // at runtime (marena's landings) never reached it (tk-shadow-sessionless-forms-client-ip).
+        self::assertMatchesRegularExpression('/^import shadow\/\{\$EDGE_SHADOW:off\}\.caddy$/m', $caddyfile, 'off unless asked for');
+        self::assertMatchesRegularExpression('/^      EDGE_SHADOW: \$\{EDGE_SHADOW:-off\}$/m', $edge);
+        self::assertStringContainsString('EDGE_SHADOW=off', $off, 'the file EDGE_SHADOW=off names is there');
+        self::assertDoesNotMatchRegularExpression('/^[^#\s]/m', $off, 'off adds no site');
+
+        self::assertSame(1, preg_match('/^https:\/\/ \{\n(.*?)\n\}$/ms', $on, $site), 'one catch-all HTTPS site');
+        // The same rules as every site that reaches the app: dev tools refused,
+        // tenant and environment headers dropped, the client IP the edge resolved.
+        self::assertMatchesRegularExpression('/^\t\timport semitexa_guard\n\t\timport semitexa_proxy\n\t\}$/m', $site[1]);
+        // One origin certificate, never one asked for per host: an open
+        // catch-all with on-demand TLS lets anyone make the edge ask for any name.
+        self::assertMatchesRegularExpression('#^\ttls /etc/caddy/origin/cert\.pem /etc/caddy/origin/key\.pem$#m', $site[1]);
+        self::assertStringNotContainsString('on_demand', $on);
+        self::assertMatchesRegularExpression('/^\theader -Server$/m', $site[1], 'Caddy does not name itself on a shadow host');
+
+        // Caddy gave the catch-all's certificate to every name with no TLS
+        // policy of its own, the console's included (caddy 2.10.2, measured):
+        // every named site the scaffold writes carries one.
+        self::assertSame(1, preg_match('/^\(semitexa_tls\) \{\n(.*?)\n\}$/ms', $caddyfile, $tls));
+        self::assertMatchesRegularExpression('/^\ttls \{\n\t\tprotocols tls1\.2 tls1\.3\n\t\}$/m', $tls[1]);
+        self::assertSame(1, preg_match('/^\{\$EDGE_DOMAINS\} \{\n\timport semitexa_tls\n/m', $caddyfile), 'EDGE_DOMAINS has its own policy');
+        // Not semitexa_app: a project site with a tls block of its own would
+        // get two policies, and Caddy refuses to start on a different minimum
+        // ("conflicting min protocol: tls1.3 vs. tls1.2", CodeRabbit on installer#153).
+        self::assertSame(1, preg_match('/^\(semitexa_app\) \{\n(.*?)\n\}$/ms', $caddyfile, $app));
+        self::assertStringContainsString('import semitexa_guard', $app[1], 'the snippet that was read is the routing one');
+        self::assertStringNotContainsString('semitexa_tls', $app[1]);
+        self::assertStringNotContainsString('tls ', $app[1]);
+        self::assertSame(2, substr_count((string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'), '#     import semitexa_tls'), 'both examples import it');
+        // An issuer alone makes no connection policy (caddy 2.10.2 drops it, and
+        // the origin certificate answered: CodeRabbit on installer#153), so the
+        // README does not let a bare tls block stand in for semitexa_tls.
+        $readme = (string) file_get_contents($this->root . '/docker/edge/sites/README.caddy');
+        self::assertStringContainsString('an issuer alone makes no policy', $readme);
+        self::assertStringNotContainsString('needs nothing more', $readme);
+        // A dev-tools path answers as any unknown path does: an empty 404 of
+        // the edge's own told it apart (shadow:probe through the edge, measured).
+        self::assertMatchesRegularExpression('/^\t\trewrite @shadow_devtools \/__semitexa-not-found$/m', $site[1]);
+        self::assertMatchesRegularExpression('/^\theader \{\n\t\t-Via\n\t\tdefer\n\t\}$/m', $site[1], 'nor does the proxy name itself');
+        // Fable on the shadow edge, each reproduced on caddy 2.10.2: a host
+        // with a trailing dot is the console to the app but no named site
+        // here; an error the edge writes kept "Server: Caddy"; a loaded
+        // certificate whose wildcard covered a named host took its place.
+        self::assertMatchesRegularExpression('/^\t\t@trailing_dot expression \{host\}\.endsWith\("\."\)\n\t\tabort @trailing_dot$/m', $site[1]);
+        self::assertMatchesRegularExpression('/^\thandle_errors \{\n\t\theader -Server\n\t\trespond "" \{err\.status_code\}\n\t\}$/m', $site[1]);
+        self::assertMatchesRegularExpression('/^\tauto_https ignore_loaded_certs$/m', $caddyfile);
+
+        self::assertSame(1, preg_match('/^http:\/\/ \{\n(.*?)\n\}$/ms', $on, $plain));
+        self::assertMatchesRegularExpression('#^\tredir https://\{host\}\{uri\} permanent$#m', $plain[1]);
+        self::assertStringNotContainsString('reverse_proxy', $plain[1], 'plain HTTP never reaches the app');
+
+        // The key stays out of git; the directory exists in every project, so
+        // the read-only mount never makes it as root.
+        $ignore = (string) file_get_contents($this->root . '/docker/edge/origin/.gitignore');
+        self::assertMatchesRegularExpression('/^\*$/m', $ignore);
+        self::assertMatchesRegularExpression('/^!\.gitignore$/m', $ignore);
+    }
+
+    #[Test]
     public function the_edge_is_one_pinned_image_and_an_installer_file(): void
     {
         $edge = (string) file_get_contents($this->root . '/docker-compose.edge.yml');
@@ -222,8 +290,8 @@ final class EdgeScaffoldTest extends TestCase
         self::assertStringContainsString('image: caddy:', $service[1]);
         self::assertDoesNotMatchRegularExpression('/^\s+depends_on:/m', $service[1], 'recreating the app must not restart the edge and drop every connection');
         self::assertMatchesRegularExpression('/^\s+docker-compose\.edge\.yml \\\\$/m', $compose, 'setup keeps a project\'s own copy, as with the other overlays');
-        foreach (['issuer/letsencrypt.caddy', 'issuer/letsencrypt-http01.caddy', 'issuer/internal.caddy', 'trust/none.caddy', 'trust/cloudflare.caddy'] as $file) {
-            self::assertFileExists($this->root . '/docker/edge/' . $file, 'EDGE_ISSUER and EDGE_TRUST name files that exist');
+        foreach (['issuer/letsencrypt.caddy', 'issuer/letsencrypt-http01.caddy', 'issuer/internal.caddy', 'trust/none.caddy', 'trust/cloudflare.caddy', 'shadow/off.caddy', 'shadow/on.caddy'] as $file) {
+            self::assertFileExists($this->root . '/docker/edge/' . $file, 'EDGE_ISSUER, EDGE_TRUST and EDGE_SHADOW name files that exist');
         }
     }
 

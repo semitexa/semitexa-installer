@@ -9,8 +9,15 @@
 #   EDGE_ISSUER   letsencrypt (default), letsencrypt-http01 (no TLS-ALPN, for
 #                 a staged start behind another server), or internal (a local CA)
 #   EDGE_TRUST    none (default), or cloudflare: whose client-IP header to believe
+#   EDGE_SHADOW   off (default), or on: answer any other host too, with the
+#                 certificate in origin/ (shadow/on.caddy says how and why)
 {
 	import issuer/{$EDGE_ISSUER:letsencrypt}.caddy
+	# A certificate loaded from a file (EDGE_SHADOW's origin one) whose wildcard
+	# covers a named host made Caddy skip that host's own certificate and serve
+	# the file's (Fable on the shadow edge, caddy 2.10.2). Nothing is loaded
+	# from a file otherwise, so this changes nothing then.
+	auto_https ignore_loaded_certs
 	servers {
 		# HTTP/3 needs 443/udp open end to end: off until a deployer checks it.
 		protocols h1 h2
@@ -60,6 +67,24 @@
 	}
 }
 
+# A named site's own TLS policy: Caddy's defaults, written out. With
+# EDGE_SHADOW=on the catch-all loads one origin certificate, and a site with no
+# policy of its own is answered with that certificate instead of its own
+# (measured on caddy 2.10.2: console.test got the origin's). A site of the
+# project's own in sites/*.caddy imports it, beside a tls block of its own
+# too (an issuer alone makes no policy, so the site would get the origin's);
+# only a block that sets its own protocols leaves it out, since two that
+# differ stop Caddy from starting ("conflicting min protocol"), and so
+# semitexa_app carries none.
+# It is not enough when the origin certificate names the host exactly: Caddy
+# then serves the loaded one whatever the policy, so that certificate names no
+# EDGE_DOMAINS host and no sites/*.caddy host (shadow/on.caddy).
+(semitexa_tls) {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+}
+
 # For a project's own site block in sites/*.caddy that serves the app:
 # `import semitexa_app`, or the block skips every rule above.
 (semitexa_app) {
@@ -70,6 +95,7 @@
 }
 
 {$EDGE_DOMAINS} {
+	import semitexa_tls
 	route {
 		import semitexa_guard
 		import routes/*.caddy
@@ -78,3 +104,5 @@
 }
 
 import sites/*.caddy
+
+import shadow/{$EDGE_SHADOW:off}.caddy

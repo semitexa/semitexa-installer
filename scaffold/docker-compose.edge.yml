@@ -9,6 +9,8 @@
 #   EDGE_DOMAINS     domains served, space-separated (required to load this file)
 #   EDGE_ISSUER      letsencrypt | letsencrypt-http01 | internal
 #   EDGE_TRUST       none | cloudflare
+#   EDGE_SHADOW      off | on: answer any host, for a pool of shadow-mode
+#                    domains; needs docker/edge/origin/{cert,key}.pem
 #   EDGE_ACME_CA     an ACME directory, e.g. Let's Encrypt staging for a rehearsal
 #   EDGE_BIND        the host address the ports bind to (every one)
 #   EDGE_TRUSTED_PROXIES   the app's TRUSTED_PROXIES while the edge runs (the
@@ -33,6 +35,7 @@ services:
       EDGE_DOMAINS: ${EDGE_DOMAINS:-}
       EDGE_ISSUER: ${EDGE_ISSUER:-letsencrypt}
       EDGE_TRUST: ${EDGE_TRUST:-none}
+      EDGE_SHADOW: ${EDGE_SHADOW:-off}
       EDGE_ACME_CA: ${EDGE_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
       SWOOLE_PORT: ${SWOOLE_PORT:-8080}
       TENANCY_HEADER_NAME: ${TENANCY_HEADER_NAME:-X-Tenant-ID}

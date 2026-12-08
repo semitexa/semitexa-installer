@@ -1,8 +1,16 @@
 # Site blocks of the project's own, such as a www redirect:
 # www.example.com {
+#     import semitexa_tls
 #     redir https://example.com{uri} permanent
 # }
+# semitexa_tls keeps the site's own certificate when EDGE_SHADOW=on; without it
+# the catch-all's origin certificate answers for this name. Every site imports
+# it, beside semitexa_app too, which carries no TLS policy, and beside a tls
+# block of its own: an issuer alone makes no policy (caddy 2.10.2 drops it),
+# and the two merge. Only a tls block that sets its own protocols leaves it
+# out: two different minimums stop Caddy from starting.
 # A site block that serves the app imports the framework's rules with it:
 # api.example.com {
+#     import semitexa_tls
 #     import semitexa_app
 # }
