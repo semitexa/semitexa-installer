@@ -20,8 +20,8 @@
 # of the pool. It must never name an EDGE_DOMAINS or sites/*.caddy host
 # exactly: Caddy would serve it for that host in place of the host's own.
 # A named site keeps its own certificate through a TLS policy of its own:
-# EDGE_DOMAINS has one, a site in sites/*.caddy imports semitexa_tls (or
-# semitexa_app).
+# EDGE_DOMAINS has one, a site in sites/*.caddy imports semitexa_tls or has a
+# tls block of its own.
 https:// {
 	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem
 	# Caddy names itself twice: a Server header on what it writes, and a Via

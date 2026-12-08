@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-08T05:04:35+00:00",
+    "generated_at": "2026-12-08T05:37:33+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -693,8 +693,9 @@
         },
         {
             "path": "docker/edge/Caddyfile",
-            "current_sha256": "811121ae0431b54c5d4e04408dae0e6697553130a2532a731d644318c0d7f45f",
+            "current_sha256": "2fcfc5e97910d79486e8765ce9c995158f404116f75a8e3f323ddce0c3ebe179",
             "previous_sha256": [
+                "811121ae0431b54c5d4e04408dae0e6697553130a2532a731d644318c0d7f45f",
                 "74e8ac38cede6f1b563bc2d42628ff4d3d488679c54bc5e70ca04dc9f9827cb7",
                 "7d73406584bfdc98343f92ba07ae81e7bee198535414ff6a8348b687c3684dfc",
                 "8e9f1cae7c33dd7fe1f1b703e6640a582148788d8b69f942b57ae5d73c75a0a6",
@@ -772,8 +773,9 @@
         },
         {
             "path": "docker/edge/shadow/on.caddy",
-            "current_sha256": "b049c7499ee15689004253ee0d9dde8752a763998cfeca17a863eced647b3d4f",
+            "current_sha256": "4d1b97a83098250f78891c377a121f3a254775208acb21e94436939a0a171733",
             "previous_sha256": [
+                "b049c7499ee15689004253ee0d9dde8752a763998cfeca17a863eced647b3d4f",
                 "2964d50af2e2133aa86759c4d7f148d0e8837e409c9df68d817ada8a030c7c3e",
                 "b45f13f317d8be92ba4d2dafdae9083eb4fdaa96fed8e279d0881588ab53d632"
             ],
@@ -785,8 +787,9 @@
         },
         {
             "path": "docker/edge/sites/README.caddy",
-            "current_sha256": "29c7de4ab7f7e2285ce502deb8e391f44e2ae005d86eda9b52ec9d98e60eb031",
+            "current_sha256": "79b11b8a08873ac8bca355f4a1ba1528bd91848f9286c024ea37843f8122f841",
             "previous_sha256": [
+                "29c7de4ab7f7e2285ce502deb8e391f44e2ae005d86eda9b52ec9d98e60eb031",
                 "62a5e5a5a7472f815ceb15c726bbf339d80580f41c13ec21cd8767fa01c86ee7",
                 "079aef06a2900c8a600df2f9c1e091ff64e811898503d6647d13789ac91d28d5"
             ],

@@ -71,7 +71,9 @@
 # EDGE_SHADOW=on the catch-all loads one origin certificate, and a site with no
 # policy of its own is answered with that certificate instead of its own
 # (measured on caddy 2.10.2: console.test got the origin's). A site of the
-# project's own in sites/*.caddy imports it, or semitexa_app, which carries it.
+# project's own in sites/*.caddy imports it, or has a tls block of its own:
+# one policy per site, since two that differ stop Caddy from starting
+# ("conflicting min protocol"), so semitexa_app carries none.
 # It is not enough when the origin certificate names the host exactly: Caddy
 # then serves the loaded one whatever the policy, so that certificate names no
 # EDGE_DOMAINS host and no sites/*.caddy host (shadow/on.caddy).
@@ -84,7 +86,6 @@
 # For a project's own site block in sites/*.caddy that serves the app:
 # `import semitexa_app`, or the block skips every rule above.
 (semitexa_app) {
-	import semitexa_tls
 	route {
 		import semitexa_guard
 		import semitexa_proxy

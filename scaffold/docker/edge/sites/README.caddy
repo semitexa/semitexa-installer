@@ -4,8 +4,11 @@
 #     redir https://example.com{uri} permanent
 # }
 # semitexa_tls keeps the site's own certificate when EDGE_SHADOW=on; without it
-# the catch-all's origin certificate answers for this name.
+# the catch-all's origin certificate answers for this name. A site with a tls
+# block of its own needs nothing more; one with neither imports semitexa_tls,
+# beside semitexa_app too, which carries no TLS policy.
 # A site block that serves the app imports the framework's rules with it:
 # api.example.com {
+#     import semitexa_tls
 #     import semitexa_app
 # }

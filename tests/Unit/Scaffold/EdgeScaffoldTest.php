@@ -241,8 +241,14 @@ final class EdgeScaffoldTest extends TestCase
         self::assertSame(1, preg_match('/^\(semitexa_tls\) \{\n(.*?)\n\}$/ms', $caddyfile, $tls));
         self::assertMatchesRegularExpression('/^\ttls \{\n\t\tprotocols tls1\.2 tls1\.3\n\t\}$/m', $tls[1]);
         self::assertSame(1, preg_match('/^\{\$EDGE_DOMAINS\} \{\n\timport semitexa_tls\n/m', $caddyfile), 'EDGE_DOMAINS has its own policy');
-        self::assertSame(1, preg_match('/^\(semitexa_app\) \{\n\timport semitexa_tls\n/m', $caddyfile), 'so has a project site that imports semitexa_app');
-        self::assertStringContainsString('#     import semitexa_tls', (string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'));
+        // Not semitexa_app: a project site with a tls block of its own would
+        // get two policies, and Caddy refuses to start on a different minimum
+        // ("conflicting min protocol: tls1.3 vs. tls1.2", CodeRabbit on installer#153).
+        self::assertSame(1, preg_match('/^\(semitexa_app\) \{\n(.*?)\n\}$/ms', $caddyfile, $app));
+        self::assertStringContainsString('import semitexa_guard', $app[1], 'the snippet that was read is the routing one');
+        self::assertStringNotContainsString('semitexa_tls', $app[1]);
+        self::assertStringNotContainsString('tls ', $app[1]);
+        self::assertSame(2, substr_count((string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'), '#     import semitexa_tls'), 'both examples import it');
         // A dev-tools path answers as any unknown path does: an empty 404 of
         // the edge's own told it apart (shadow:probe through the edge, measured).
         self::assertMatchesRegularExpression('/^\t\trewrite @shadow_devtools \/__semitexa-not-found$/m', $site[1]);
