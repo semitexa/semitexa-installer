@@ -247,6 +247,13 @@ final class EdgeScaffoldTest extends TestCase
         // the edge's own told it apart (shadow:probe through the edge, measured).
         self::assertMatchesRegularExpression('/^\t\trewrite @shadow_devtools \/__semitexa-not-found$/m', $site[1]);
         self::assertMatchesRegularExpression('/^\theader \{\n\t\t-Via\n\t\tdefer\n\t\}$/m', $site[1], 'nor does the proxy name itself');
+        // Fable on the shadow edge, each reproduced on caddy 2.10.2: a host
+        // with a trailing dot is the console to the app but no named site
+        // here; an error the edge writes kept "Server: Caddy"; a loaded
+        // certificate whose wildcard covered a named host took its place.
+        self::assertMatchesRegularExpression('/^\t\t@trailing_dot expression \{host\}\.endsWith\("\."\)\n\t\tabort @trailing_dot$/m', $site[1]);
+        self::assertMatchesRegularExpression('/^\thandle_errors \{\n\t\theader -Server\n\t\trespond "" \{err\.status_code\}\n\t\}$/m', $site[1]);
+        self::assertMatchesRegularExpression('/^\tauto_https ignore_loaded_certs$/m', $caddyfile);
 
         self::assertSame(1, preg_match('/^http:\/\/ \{\n(.*?)\n\}$/ms', $on, $plain));
         self::assertMatchesRegularExpression('#^\tredir https://\{host\}\{uri\} permanent$#m', $plain[1]);

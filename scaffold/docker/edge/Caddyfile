@@ -13,6 +13,11 @@
 #                 certificate in origin/ (shadow/on.caddy says how and why)
 {
 	import issuer/{$EDGE_ISSUER:letsencrypt}.caddy
+	# A certificate loaded from a file (EDGE_SHADOW's origin one) whose wildcard
+	# covers a named host made Caddy skip that host's own certificate and serve
+	# the file's (Fable on the shadow edge, caddy 2.10.2). Nothing is loaded
+	# from a file otherwise, so this changes nothing then.
+	auto_https ignore_loaded_certs
 	servers {
 		# HTTP/3 needs 443/udp open end to end: off until a deployer checks it.
 		protocols h1 h2
@@ -67,6 +72,9 @@
 # policy of its own is answered with that certificate instead of its own
 # (measured on caddy 2.10.2: console.test got the origin's). A site of the
 # project's own in sites/*.caddy imports it, or semitexa_app, which carries it.
+# It is not enough when the origin certificate names the host exactly: Caddy
+# then serves the loaded one whatever the policy, so that certificate names no
+# EDGE_DOMAINS host and no sites/*.caddy host (shadow/on.caddy).
 (semitexa_tls) {
 	tls {
 		protocols tls1.2 tls1.3

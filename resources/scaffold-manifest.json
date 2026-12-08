@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-08T04:57:46+00:00",
+    "generated_at": "2026-12-08T05:04:35+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -693,8 +693,9 @@
         },
         {
             "path": "docker/edge/Caddyfile",
-            "current_sha256": "74e8ac38cede6f1b563bc2d42628ff4d3d488679c54bc5e70ca04dc9f9827cb7",
+            "current_sha256": "811121ae0431b54c5d4e04408dae0e6697553130a2532a731d644318c0d7f45f",
             "previous_sha256": [
+                "74e8ac38cede6f1b563bc2d42628ff4d3d488679c54bc5e70ca04dc9f9827cb7",
                 "7d73406584bfdc98343f92ba07ae81e7bee198535414ff6a8348b687c3684dfc",
                 "8e9f1cae7c33dd7fe1f1b703e6640a582148788d8b69f942b57ae5d73c75a0a6",
                 "210cadc5125f9642dd43ee3a1dd3e7f53c7453b7663a21a2b2d5dcc898bb8a46",
@@ -771,8 +772,9 @@
         },
         {
             "path": "docker/edge/shadow/on.caddy",
-            "current_sha256": "2964d50af2e2133aa86759c4d7f148d0e8837e409c9df68d817ada8a030c7c3e",
+            "current_sha256": "b049c7499ee15689004253ee0d9dde8752a763998cfeca17a863eced647b3d4f",
             "previous_sha256": [
+                "2964d50af2e2133aa86759c4d7f148d0e8837e409c9df68d817ada8a030c7c3e",
                 "b45f13f317d8be92ba4d2dafdae9083eb4fdaa96fed8e279d0881588ab53d632"
             ],
             "category": "infrastructure",
