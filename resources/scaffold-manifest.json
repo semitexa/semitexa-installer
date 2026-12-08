@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-04T16:06:37+00:00",
+    "generated_at": "2026-12-08T04:57:46+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -533,8 +533,9 @@
         },
         {
             "path": "docker-compose.edge.yml",
-            "current_sha256": "23c77b37b250a2a1e50eb3d6278bd62f8fcda07e821c97ca41e9fba3b4ee3697",
+            "current_sha256": "4ce18bf4b94b798130f468b35711d06fc6c745cd4c07fa61ea828466ebbcd201",
             "previous_sha256": [
+                "23c77b37b250a2a1e50eb3d6278bd62f8fcda07e821c97ca41e9fba3b4ee3697",
                 "2b8e83c537f3ef06b061f99c80c0d029cf07c5e1e3ddb3f0969c89749ed4069a"
             ],
             "category": "infrastructure",
@@ -692,8 +693,10 @@
         },
         {
             "path": "docker/edge/Caddyfile",
-            "current_sha256": "8e9f1cae7c33dd7fe1f1b703e6640a582148788d8b69f942b57ae5d73c75a0a6",
+            "current_sha256": "74e8ac38cede6f1b563bc2d42628ff4d3d488679c54bc5e70ca04dc9f9827cb7",
             "previous_sha256": [
+                "7d73406584bfdc98343f92ba07ae81e7bee198535414ff6a8348b687c3684dfc",
+                "8e9f1cae7c33dd7fe1f1b703e6640a582148788d8b69f942b57ae5d73c75a0a6",
                 "210cadc5125f9642dd43ee3a1dd3e7f53c7453b7663a21a2b2d5dcc898bb8a46",
                 "5cbb62de9f18f11bbdf4626cca858251a84a8292cb51041d7bc0ad50b88a3595"
             ],
@@ -734,6 +737,16 @@
             "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
         },
         {
+            "path": "docker/edge/origin/.gitignore",
+            "current_sha256": "c776ad55ce6734ccd2eee608f98240366c99420c0ce01a6380b1e17fce35b022",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": false,
+            "preserve_executable": false,
+            "notes": "Keeps the origin certificate and key out of git. The directory holds the files of the project."
+        },
+        {
             "path": "docker/edge/routes/README.caddy",
             "current_sha256": "06fbeca769161379681e9bb51a87e515d7cf97f42d7ae4aed7b132c669897d8b",
             "previous_sha256": [
@@ -747,9 +760,32 @@
             "notes": "Says what a project puts beside it. The directory holds the files of the project."
         },
         {
-            "path": "docker/edge/sites/README.caddy",
-            "current_sha256": "62a5e5a5a7472f815ceb15c726bbf339d80580f41c13ec21cd8767fa01c86ee7",
+            "path": "docker/edge/shadow/off.caddy",
+            "current_sha256": "ccafbb1aa10ae77e6c7d9033b3275023a36bd23f04129519bcb0b811952da18b",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_SHADOW."
+        },
+        {
+            "path": "docker/edge/shadow/on.caddy",
+            "current_sha256": "2964d50af2e2133aa86759c4d7f148d0e8837e409c9df68d817ada8a030c7c3e",
             "previous_sha256": [
+                "b45f13f317d8be92ba4d2dafdae9083eb4fdaa96fed8e279d0881588ab53d632"
+            ],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_SHADOW: the catch-all site for a pool of shadow-mode domains, served with the certificate in docker/edge/origin."
+        },
+        {
+            "path": "docker/edge/sites/README.caddy",
+            "current_sha256": "29c7de4ab7f7e2285ce502deb8e391f44e2ae005d86eda9b52ec9d98e60eb031",
+            "previous_sha256": [
+                "62a5e5a5a7472f815ceb15c726bbf339d80580f41c13ec21cd8767fa01c86ee7",
                 "079aef06a2900c8a600df2f9c1e091ff64e811898503d6647d13789ac91d28d5"
             ],
             "category": "infrastructure",

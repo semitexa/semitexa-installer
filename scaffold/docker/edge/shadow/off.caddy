@@ -1,0 +1,2 @@
+# EDGE_SHADOW=off (the default): the edge answers EDGE_DOMAINS and the
+# project's sites/*.caddy, and no other host. See shadow/on.caddy.

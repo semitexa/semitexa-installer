@@ -1,7 +1,10 @@
 # Site blocks of the project's own, such as a www redirect:
 # www.example.com {
+#     import semitexa_tls
 #     redir https://example.com{uri} permanent
 # }
+# semitexa_tls keeps the site's own certificate when EDGE_SHADOW=on; without it
+# the catch-all's origin certificate answers for this name.
 # A site block that serves the app imports the framework's rules with it:
 # api.example.com {
 #     import semitexa_app

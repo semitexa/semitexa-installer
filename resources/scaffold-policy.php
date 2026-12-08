@@ -214,6 +214,27 @@ return [
         'preserve_executable' => false,
         'notes' => 'The ranges Cloudflare publishes (cloudflare.com/ips-v4, /ips-v6). Refresh it when Cloudflare changes them.',
     ],
+    'docker/edge/shadow/off.caddy' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Named by EDGE_SHADOW.',
+    ],
+    'docker/edge/shadow/on.caddy' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Named by EDGE_SHADOW: the catch-all site for a pool of shadow-mode domains, served with the certificate in docker/edge/origin.',
+    ],
+    'docker/edge/origin/.gitignore' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => false,
+        'preserve_executable' => false,
+        'notes' => 'Keeps the origin certificate and key out of git. The directory holds the files of the project.',
+    ],
     'docker/edge/routes/README.caddy' => [
         'category' => 'infrastructure',
         'critical' => false,

@@ -1,0 +1,46 @@
+# EDGE_SHADOW=on: the edge also answers ANY other host, for an app that serves
+# a pool of domains in shadow mode (SHADOW_HOSTS in the app's .env) and adds
+# them at runtime. EDGE_DOMAINS and sites/*.caddy keep their own blocks: Caddy
+# matches a named host before this catch-all, whatever the order.
+#
+# No certificate is asked for per host: a domain added at runtime would wait
+# for Let's Encrypt, and an open catch-all would let anyone make the edge ask
+# for any name. The catch-all serves one certificate, the origin's, from
+# docker/edge/origin/cert.pem and key.pem, which a CDN in front accepts:
+# Cloudflare's SSL mode "Full" takes any certificate, "Full (strict)" one from
+# its Origin CA covering the pool's zones. The CDN holds the visitor's TLS; the
+# origin is meant to be reachable through it alone. Without those two files the
+# edge does not start. A named site keeps its own certificate only with a TLS
+# policy of its own: EDGE_DOMAINS has one, a site in sites/*.caddy imports
+# semitexa_tls (or semitexa_app).
+https:// {
+	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem
+	# Caddy names itself twice: a Server header on what it writes, and a Via
+	# header on what it proxies. A shadow host names nothing; the app's own
+	# Server header (SHADOW_SERVER_HEADER) still comes through.
+	header -Server
+	header {
+		-Via
+		defer
+	}
+	route {
+		# The guard answers a dev-tools path with an empty 404 of its own, which
+		# an unknown path does not get: told apart, the path names the framework.
+		# Here such a path goes to the app as one that does not exist, and gets
+		# the very answer any unknown path gets. It never reaches the tool.
+		@shadow_devtools {
+			path /__* /metrics /metrics/*
+			not path /__semitexa*
+		}
+		rewrite @shadow_devtools /__semitexa-not-found
+		import semitexa_guard
+		import semitexa_proxy
+	}
+}
+
+# Plain HTTP to any other host goes to HTTPS. A CDN in SSL mode "Flexible"
+# talks HTTP to the origin and would loop here: use "Full".
+http:// {
+	header -Server
+	redir https://{host}{uri} permanent
+}

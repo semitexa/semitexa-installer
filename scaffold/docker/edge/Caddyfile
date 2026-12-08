@@ -9,6 +9,8 @@
 #   EDGE_ISSUER   letsencrypt (default), letsencrypt-http01 (no TLS-ALPN, for
 #                 a staged start behind another server), or internal (a local CA)
 #   EDGE_TRUST    none (default), or cloudflare: whose client-IP header to believe
+#   EDGE_SHADOW   off (default), or on: answer any other host too, with the
+#                 certificate in origin/ (shadow/on.caddy says how and why)
 {
 	import issuer/{$EDGE_ISSUER:letsencrypt}.caddy
 	servers {
@@ -60,9 +62,21 @@
 	}
 }
 
+# A named site's own TLS policy: Caddy's defaults, written out. With
+# EDGE_SHADOW=on the catch-all loads one origin certificate, and a site with no
+# policy of its own is answered with that certificate instead of its own
+# (measured on caddy 2.10.2: console.test got the origin's). A site of the
+# project's own in sites/*.caddy imports it, or semitexa_app, which carries it.
+(semitexa_tls) {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+}
+
 # For a project's own site block in sites/*.caddy that serves the app:
 # `import semitexa_app`, or the block skips every rule above.
 (semitexa_app) {
+	import semitexa_tls
 	route {
 		import semitexa_guard
 		import semitexa_proxy
@@ -70,6 +84,7 @@
 }
 
 {$EDGE_DOMAINS} {
+	import semitexa_tls
 	route {
 		import semitexa_guard
 		import routes/*.caddy
@@ -78,3 +93,5 @@
 }
 
 import sites/*.caddy
+
+import shadow/{$EDGE_SHADOW:off}.caddy
