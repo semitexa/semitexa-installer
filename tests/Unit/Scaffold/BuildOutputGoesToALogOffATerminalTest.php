@@ -33,7 +33,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
      * install and demo:install say how long the first build takes, unless the app image is known to
      * exist (tk-first-run-image-build-minutes). The compose stub names no image, so here it is not known.
      */
-    private const INSTALL = [...self::QUIET, 'app_image_state', 'app_image_build_notice'];
+    private const INSTALL = [...self::QUIET, 'images_built_here', 'app_image_state', 'app_image_build_notice'];
     private const FIRST_BUILD = 'INFO No app image yet: the first build compiles the PHP extensions and takes several minutes, about 6 on a typical machine. Later runs reuse the image.';
 
     private const START = [...self::QUIET, 'server_start_log_signals_port_conflict', 'images_built_here', 'compose_up_loaded', 'prebuilt_images_ready', 'server_start_compose_up_shown', 'server_start_compose_up', 'server_start_run_with_port_conflict_fallback'];
@@ -415,6 +415,7 @@ final class BuildOutputGoesToALogOffATerminalTest extends TestCase
         self::assertSame(1, preg_match('/^APP_IMAGE_BUILD_WAIT=.*$/m', $script, $wait), 'APP_IMAGE_BUILD_WAIT must still exist in bin/semitexa');
 
         return self::SAY . ($wait[0] ?? '') . "\n" . 'has_compose() { return 0; }; id() { echo 7; }' . "\n"
+            . 'env_val() { printf "%s" "${2:-}"; }' . "\n"
             . 'local_semitexa_package_update_specs() { printf "semitexa/core\nsemitexa/orm:dev-develop\n"; }' . "\n"
             . 'run_compose() { echo "Extracting archive"; echo "ran: $*"; }' . "\n";
     }

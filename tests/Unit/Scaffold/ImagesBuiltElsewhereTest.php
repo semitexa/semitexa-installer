@@ -58,7 +58,8 @@ final class ImagesBuiltElsewhereTest extends TestCase
         self::assertSame(1, $run['status']);
         self::assertSame('config --images', $run['compose'], 'nothing built, pulled or stopped');
         self::assertStringContainsString('not on this host: proj-app', $run['stderr']);
-        self::assertStringContainsString('docker save', $run['stderr']);
+        // verify:accept-test-change tk-image-build-off-followups: the harness's info() now writes stdout as bin/semitexa's does; the hint is still asserted
+        self::assertStringContainsString('docker save', $run['stdout']);
     }
 
     /**
@@ -180,9 +181,9 @@ final class ImagesBuiltElsewhereTest extends TestCase
         // Both restart paths: the refusal comes before `down` or the recreate.
         self::assertSame(2, substr_count($script, "server_restart_build_or_warn || exit 1\n") + substr_count($script, "server_restart_build_or_warn \"\$_service\" || exit 1\n"));
         self::assertSame(1, preg_match('/^server_start_compose_up_shown\(\) \{\n.*?^\}$/ms', $script, $start));
-        self::assertStringContainsString('_ssu_build=--no-build', $start[0]);
-        self::assertStringContainsString('prebuilt_images_ready ||', $start[0]);
-        self::assertStringContainsString('compose_up_loaded -d "$_ssu_build"', $start[0]);
+        self::assertStringContainsString('_ssu_build=--no-build', $start[0] ?? '');
+        self::assertStringContainsString('prebuilt_images_ready ||', $start[0] ?? '');
+        self::assertStringContainsString('compose_up_loaded -d "$_ssu_build"', $start[0] ?? '');
         // Every start and recreate goes through compose_up_loaded, never a bare up.
         $outside = (string) preg_replace('/^compose_up_loaded\(\) \{\n.*?^\}$/ms', '', $script, 1, $removed);
         self::assertSame(1, $removed);
@@ -191,10 +192,64 @@ final class ImagesBuiltElsewhereTest extends TestCase
         self::assertSame(1, preg_match('/^project_ownership_reclaim\(\) \{\n.*?^\}$/ms', $script, $reclaim));
         // `run` builds a missing image by itself: off, the handover checks the
         // app image first and waits without it, before any run_compose run.
-        self::assertSame(1, preg_match('/if ! images_built_here; then\n(.*?)\n\s*elif ! _reclaim_build="\$\(run_compose build app/s', $reclaim[0], $off));
+        self::assertSame(1, preg_match('/if ! images_built_here; then\n(.*?)\n\s*elif ! _reclaim_build="\$\(run_compose build app/s', $reclaim[0] ?? '', $off));
         self::assertStringContainsString('service_own_image_not_loaded app', $off[1]);
         self::assertStringContainsString('exit 0', $off[1]);
         self::assertStringNotContainsString('run_compose run', $off[1]);
+    }
+
+    /** Fable's Minors on installer#145 (tk-image-build-off-followups), one test each. */
+    #[Test]
+    public function off_is_off_in_any_case(): void
+    {
+        foreach (['OFF', 'Off', 'False', 'NO', '0'] as $value) {
+            self::assertSame(1, $this->runShell('images_built_here', build: $value, loaded: [])['status'], "{$value} must not build");
+        }
+        self::assertSame(0, $this->runShell('images_built_here', build: 'On', loaded: [])['status']);
+    }
+
+    #[Test]
+    public function a_service_in_an_inactive_profile_or_with_a_quoted_name_is_found(): void
+    {
+        $cli = $this->runShell('service_own_image_not_loaded cli', build: 'off', loaded: ['proj-app']);
+        self::assertSame(0, $cli['status'], $cli['stderr']);
+        self::assertSame('proj-cli', $cli['stdout'], 'plain config omits it; every profile on finds it');
+        self::assertSame("config\n--profile * config", $cli['compose']);
+
+        $quoted = $this->runShell('service_own_image_not_loaded my.svc', build: 'off', loaded: []);
+        self::assertSame(0, $quoted['status'], $quoted['stderr']);
+        self::assertSame('registry.example/my:1', $quoted['stdout']);
+
+        // Still no answer for a service no profile has.
+        self::assertSame(1, $this->runShell('service_own_image_not_loaded nope', build: 'off', loaded: [])['status']);
+    }
+
+    #[Test]
+    public function off_promises_no_first_build(): void
+    {
+        $run = $this->runShell('app_image_build_notice or-unknown', build: 'off', loaded: []);
+
+        self::assertSame(0, $run['status'], $run['stderr']);
+        self::assertSame('', $run['stdout'] . $run['stderr']);
+    }
+
+    #[Test]
+    public function a_one_off_off_needs_the_loaded_app_image_and_never_pulls(): void
+    {
+        $missing = $this->runShell('proxy_run_one_off_app routes:list', build: 'off', loaded: []);
+        self::assertSame(1, $missing['status']);
+        self::assertStringContainsString('app image is not on this host: proj-app', $missing['stderr']);
+        self::assertSame('', $missing['stdout'], 'stdout stays clean for mcp:serve');
+        self::assertStringNotContainsString(' run ', $missing['compose'], 'refused before any run');
+
+        $loaded = $this->runShell('proxy_run_one_off_app routes:list', build: 'off', loaded: ['proj-app']);
+        self::assertSame(0, $loaded['status'], $loaded['stderr']);
+        self::assertStringContainsString('fake run --rm -T --pull never ', $loaded['compose']);
+
+        $on = $this->runShell('proxy_run_one_off_app routes:list', build: 'on', loaded: []);
+        self::assertSame(0, $on['status'], $on['stderr']);
+        self::assertStringContainsString('fake run --rm -T ', $on['compose']);
+        self::assertStringNotContainsString('--pull never', $on['compose']);
     }
 
     /**
@@ -211,19 +266,23 @@ final class ImagesBuiltElsewhereTest extends TestCase
         chmod($this->tmp . '/docker', 0755);
         $script = $this->script();
         $functions = '';
-        foreach (['images_built_here', 'compose_up_loaded', 'service_image', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
+        file_put_contents($this->tmp . '/fakecompose', "#!/bin/sh\necho \"fake \$*\" >> " . escapeshellarg($log) . "\n");
+        chmod($this->tmp . '/fakecompose', 0755);
+        foreach (['images_built_here', 'compose_up_loaded', 'service_image', 'service_image_from_config', 'app_image_build_notice', 'proxy_run_one_off_app', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
-            $functions .= $m[0] . "\n";
+            $functions .= ($m[0] ?? '') . "\n";
         }
         $sh = "env_val() { case \$1 in SEMITEXA_IMAGE_BUILD) printf %s " . escapeshellarg($build) . " ;; "
             . ($dotenvCompatibility !== null ? 'COMPOSE_COMPATIBILITY) printf %s ' . escapeshellarg($dotenvCompatibility) . ' ;; ' : '')
             . "*) printf %s \"\${2:-}\" ;; esac; }\n"
             . "run_compose() { echo \"\$*\" >> " . escapeshellarg($log) . "; case \"\$*\" in\n"
             . "  config) " . ($configFails ? 'return 1' : "printf '" . "name: proj\\nservices:\\n  app:\\n    build:\\n      context: .\\n" . ($appImage !== '' ? "    image: " . $appImage . "\\n" : '') . "  setup:\\n    image: proj-setup\\nnetworks:\\n  default:\\n    name: proj_default\\nvolumes:\\n  nope:\\n    name: proj_nope\\n" . "'") . " ;;\n"
+            . "  '--profile * config') printf 'name: proj\\nservices:\\n  app:\\n    build:\\n      context: .\\n  cli:\\n    build:\\n      context: .\\n  \"my.svc\":\\n    image: registry.example/my:1\\n' ;;\n"
             . "  config*) " . ($configFails ? 'return 1' : ($configEmpty ? ':' : "printf 'proj-app\\nmysql:8.4\\n'")) . " ;;\n"
             . "  pull*) " . ($pullFails ? 'return 1' : 'return 0') . " ;;\n"
             . "esac; return 0; }\n"
-            . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\" >&2; }\nwarn() { echo \"\$*\" >&2; }\n"
+            . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\"; }\nwarn() { echo \"\$*\" >&2; }\n"
+            . "compose_bin() { echo " . escapeshellarg($this->tmp . '/fakecompose') . "; }\ncompose_args() { :; }\nagent_env_args() { :; }\none_off_needs_no_services() { return 1; }\nenv_export_compose_context() { :; }\n"
             . $functions . $call;
         $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', ...$env, 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         self::assertIsResource($proc);

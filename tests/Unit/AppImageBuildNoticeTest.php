@@ -76,7 +76,8 @@ final class AppImageBuildNoticeTest extends TestCase
     {
         $script = (string) file_get_contents(\dirname(__DIR__, 2) . '/scaffold/bin/semitexa');
         self::assertSame(1, preg_match('/^APP_IMAGE_BUILD_WAIT=.*$/m', $script, $wait), 'APP_IMAGE_BUILD_WAIT must still exist in bin/semitexa');
-        $sh = 'PROJECT_ROOT=' . escapeshellarg($this->root) . "\n" . $stubs . "\n" . ($wait[0] ?? '') . "\n";
+        // env_val as bin/semitexa's with no .env: the default; a stub may replace it.
+        $sh = 'PROJECT_ROOT=' . escapeshellarg($this->root) . "\nenv_val() { printf %s \"\${2:-}\"; }\n" . $stubs . "\n" . ($wait[0] ?? '') . "\n";
         foreach ($functions as $name) {
             self::assertSame(1, preg_match('/^' . $name . '\(\) \{\n.*?^\}$/ms', $script, $m), $name . ' must still exist in bin/semitexa');
             $sh .= ($m[0] ?? '') . "\n";
@@ -98,7 +99,7 @@ final class AppImageBuildNoticeTest extends TestCase
             server_start_run_with_port_conflict_fallback() { echo 'BUILD (up -d --build)'; exit 0; }
             SH;
 
-        return $this->sh($stubs, ['app_image_state', 'app_image_build_notice', 'cmd_server_start'], "\ncmd_server_start");
+        return $this->sh($stubs, ['images_built_here', 'app_image_state', 'app_image_build_notice', 'cmd_server_start'], "\ncmd_server_start");
     }
 
     /** @return list<string> */
@@ -208,7 +209,7 @@ final class AppImageBuildNoticeTest extends TestCase
         $stubs = self::docker(':') . "\nthe_build() { echo '#12 [stage 4/9] RUN pecl install swoole'; echo 'noise' >&2; }";
         $out = $this->sh(
             $stubs,
-            ['app_image_state', 'app_image_build_notice', 'stdout_is_quiet', 'quiet_step_log', 'run_quiet_step'],
+            ['images_built_here', 'app_image_state', 'app_image_build_notice', 'stdout_is_quiet', 'quiet_step_log', 'run_quiet_step'],
             "\napp_image_build_notice\nrun_quiet_step server-start 'Building and starting the containers' the_build",
         );
         $lines = explode("\n", trim($out));
@@ -228,7 +229,7 @@ final class AppImageBuildNoticeTest extends TestCase
             run_quiet_step() { echo "STEP $2"; }
             refresh_local_semitexa_packages() { :; }
             SH;
-        $functions = ['app_image_state', 'app_image_build_notice', 'cmd_install', 'cmd_demo_install'];
+        $functions = ['images_built_here', 'app_image_state', 'app_image_build_notice', 'cmd_install', 'cmd_demo_install'];
 
         foreach (['cmd_install', 'cmd_demo_install'] as $command) {
             $first = $this->sh(self::docker(':') . $stubs, $functions, "\n" . $command);

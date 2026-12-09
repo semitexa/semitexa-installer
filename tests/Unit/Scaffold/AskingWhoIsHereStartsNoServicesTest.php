@@ -76,7 +76,8 @@ final class AskingWhoIsHereStartsNoServicesTest extends TestCase
         $body = $this->functions()['proxy_run_one_off_app'];
 
         self::assertSame(2, substr_count($body, 'run --rm '), 'the terminal and the pipe branch');
-        self::assertSame(2, preg_match_all('/ run --rm (?:-T )?\$_no_deps \$_agent_env /', $body), 'both pass the choice on');
+        // verify:accept-test-change tk-image-build-off-followups: both runs now also carry $_no_pull (--pull never under SEMITEXA_IMAGE_BUILD=off) before the same $_no_deps choice
+        self::assertSame(2, preg_match_all('/ run --rm (?:-T )?\$_no_pull \$_no_deps \$_agent_env /', $body), 'both pass the choice on');
     }
 
     /**
@@ -88,6 +89,8 @@ final class AskingWhoIsHereStartsNoServicesTest extends TestCase
         $functions = $this->functions();
         $sh = 'compose_bin(){ echo compose_stub; }; compose_args(){ echo "-f docker-compose.yml"; }' . "\n"
             . 'agent_env_args(){ :; }; env_export_compose_context(){ :; }' . "\n"
+            // Building allowed: SEMITEXA_IMAGE_BUILD=off is ImagesBuiltElsewhereTest's.
+            . 'images_built_here(){ return 0; }' . "\n"
             . 'compose_stub(){ echo "compose $*"; }' . "\n"
             . $functions['one_off_needs_no_services'] . "\n" . $functions['proxy_run_one_off_app'] . "\n"
             . 'proxy_run_one_off_app "$@" </dev/null';
