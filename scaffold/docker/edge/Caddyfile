@@ -8,7 +8,12 @@
 #   EDGE_DOMAINS  the domains served, space-separated; each gets a certificate
 #   EDGE_ISSUER   letsencrypt (default), letsencrypt-http01 (no TLS-ALPN, for
 #                 a staged start behind another server), or internal (a local CA)
-#   EDGE_TRUST    none (default), or cloudflare: whose client-IP header to believe
+#   EDGE_TRUST    none (default), cloudflare or cloudflare-aop: whose client-IP
+#                 header to believe. cloudflare believes any Cloudflare account
+#                 (trust/cloudflare.site.caddy says why that is not enough);
+#                 cloudflare-aop lets in only connections that show the
+#                 project's own Authenticated Origin Pulls certificate, and
+#                 needs origin-pull/ca.pem (trust/cloudflare-aop.site.caddy)
 #   EDGE_SHADOW   off (default), or on: answer any other host too, with the
 #                 certificate in origin/ (shadow/on.caddy says how and why)
 {
@@ -24,6 +29,10 @@
 		import trust/{$EDGE_TRUST:none}.caddy
 	}
 }
+
+# The trust mode's part for the sites: two snippets, semitexa_trust_tls and
+# semitexa_trust_guard, used below. Empty unless EDGE_TRUST=cloudflare-aop.
+import trust/{$EDGE_TRUST:none}.site.caddy
 
 # What every site that reaches the app gets, in this order: the guard, then the
 # project's own rules for that site, then the app. Caddy sorts the directives of
@@ -51,6 +60,10 @@
 	# internet a client would choose them; only the edge may set them.
 	request_header -{$TENANCY_HEADER_NAME:X-Tenant-ID}
 	request_header -X-Environment
+
+	# EDGE_TRUST=cloudflare-aop: a request that did not come through the project's
+	# own Cloudflare zone ends here (trust/cloudflare-aop.site.caddy). Nothing otherwise.
+	import semitexa_trust_guard
 }
 
 (semitexa_proxy) {
@@ -79,9 +92,14 @@
 # It is not enough when the origin certificate names the host exactly: Caddy
 # then serves the loaded one whatever the policy, so that certificate names no
 # EDGE_DOMAINS host and no sites/*.caddy host (shadow/on.caddy).
+# With EDGE_TRUST=cloudflare-aop it also asks for the project's Authenticated
+# Origin Pulls certificate (trust/cloudflare-aop.site.caddy); a tls block that leaves
+# semitexa_tls out imports semitexa_trust_tls itself, or the guard ends every
+# request to that site.
 (semitexa_tls) {
 	tls {
 		protocols tls1.2 tls1.3
+		import semitexa_trust_tls
 	}
 }
 

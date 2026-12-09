@@ -23,7 +23,13 @@
 # EDGE_DOMAINS has one, a site in sites/*.caddy imports semitexa_tls or sets
 # protocols in a tls block of its own (an issuer alone makes no policy).
 https:// {
-	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem
+	tls /etc/caddy/origin/cert.pem /etc/caddy/origin/key.pem {
+		# EDGE_TRUST=cloudflare-aop: only the project's own zone gets past the
+		# handshake (trust/cloudflare-aop.site.caddy), a client that names no host
+		# included. The scanner above still reads the certificate: TLS shows
+		# the server's before it asks for the client's.
+		import semitexa_trust_tls
+	}
 	# Caddy names itself twice: a Server header on what it writes, and a Via
 	# header on what it proxies. A shadow host names nothing; the app's own
 	# Server header (SHADOW_SERVER_HEADER) still comes through.

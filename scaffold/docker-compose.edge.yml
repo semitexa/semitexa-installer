@@ -8,7 +8,12 @@
 #
 #   EDGE_DOMAINS     domains served, space-separated (required to load this file)
 #   EDGE_ISSUER      letsencrypt | letsencrypt-http01 | internal
-#   EDGE_TRUST       none | cloudflare
+#   EDGE_TRUST       none | cloudflare | cloudflare-aop: Cloudflare's client-IP
+#                    header is believed; cloudflare from any Cloudflare account
+#                    (a Worker can choose it), cloudflare-aop only on connections
+#                    showing the project's own Authenticated Origin Pulls
+#                    certificate: needs docker/edge/origin-pull/ca.pem, or the
+#                    edge does not start
 #   EDGE_SHADOW      off | on: answer any host, for a pool of shadow-mode
 #                    domains; needs docker/edge/origin/{cert,key}.pem
 #   EDGE_ACME_CA     an ACME directory, e.g. Let's Encrypt staging for a rehearsal

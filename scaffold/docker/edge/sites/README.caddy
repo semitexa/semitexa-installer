@@ -9,6 +9,12 @@
 # block of its own: an issuer alone makes no policy (caddy 2.10.2 drops it),
 # and the two merge. Only a tls block that sets its own protocols leaves it
 # out: two different minimums stop Caddy from starting.
+# With EDGE_TRUST=cloudflare-aop semitexa_tls also asks for the project's
+# Authenticated Origin Pulls certificate (trust/cloudflare-aop.site.caddy). A tls
+# block that leaves semitexa_tls out writes `import semitexa_trust_tls` inside
+# itself; without it a site that serves the app answers nothing (the guard
+# ends every request that showed no certificate), and a redirect is open to
+# anyone who finds the server's address.
 # A site block that serves the app imports the framework's rules with it:
 # api.example.com {
 #     import semitexa_tls

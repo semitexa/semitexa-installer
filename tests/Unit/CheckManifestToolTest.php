@@ -49,7 +49,7 @@ final class CheckManifestToolTest extends TestCase
 
         self::assertSame(0, $status, $output);
         // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa), then by the edge's shadow catch-all (shadow/off.caddy, shadow/on.caddy, origin/.gitignore)
-        self::assertStringContainsString('describes scaffold/ (38 files)', $output);
+        self::assertStringContainsString('describes scaffold/ (43 files)', $output);
     }
 
     /**
@@ -255,8 +255,7 @@ final class CheckManifestToolTest extends TestCase
 
         // The retired section dropped, on purpose (the cases' reader keeps it since step 7b).
         self::edit($this->root, static function (array $m): array {
-            unset($m['retired']);
-            return $m;
+            return array_diff_key($m, ['retired' => true]);
         });
         [$status, $output] = $this->check('--previous=' . $earlier);
         self::assertSame(1, $status, $output);

@@ -1,0 +1,7 @@
+# No proxy in front of the edge: no client certificate is asked for and the
+# guard adds nothing. The two snippets trust/cloudflare-aop.site.caddy fills, empty.
+(semitexa_trust_tls) {
+}
+
+(semitexa_trust_guard) {
+}

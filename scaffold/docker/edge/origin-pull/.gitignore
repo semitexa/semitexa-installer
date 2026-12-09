@@ -1,0 +1,19 @@
+# For EDGE_TRUST=cloudflare-aop (docker/edge/trust/cloudflare-aop.site.caddy): ca.pem
+# goes here, the CA of the project's own Authenticated Origin Pulls
+# certificate. No key belongs on the server, and none ever goes into git.
+#
+#   openssl genrsa -out ca.key 2048
+#   openssl req -x509 -new -key ca.key -days 3650 -subj "/CN=origin pull CA" \
+#     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" -out ca.pem
+#   openssl genrsa -out client.key 2048
+#   openssl req -new -key client.key -subj "/CN=origin pull" -out client.csr
+#   printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' > client.ext
+#   openssl x509 -req -in client.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+#     -days 3650 -extfile client.ext -out client.pem
+#
+# client.pem and client.key go to the Cloudflare zone (Authenticated Origin
+# Pulls, zone-level with a certificate of your own, or per-hostname), ca.pem
+# here; turn AOP on in the zone before EDGE_TRUST=cloudflare-aop, or Cloudflare
+# itself is refused and its visitors get Cloudflare's error page.
+*
+!.gitignore

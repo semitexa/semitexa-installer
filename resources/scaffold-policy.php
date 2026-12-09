@@ -214,6 +214,34 @@ return [
         'preserve_executable' => false,
         'notes' => 'The ranges Cloudflare publishes (cloudflare.com/ips-v4, /ips-v6). Refresh it when Cloudflare changes them.',
     ],
+    'docker/edge/trust/none.site.caddy' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Named by EDGE_TRUST: the site-level part of the trust mode, empty here.',
+    ],
+    'docker/edge/trust/cloudflare.site.caddy' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Named by EDGE_TRUST=cloudflare: the site-level part, empty; says why that mode believes any Cloudflare account.',
+    ],
+    'docker/edge/trust/cloudflare-aop.caddy' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Named by EDGE_TRUST=cloudflare-aop: the client-IP part, the ranges of trust/cloudflare.caddy.',
+    ],
+    'docker/edge/trust/cloudflare-aop.site.caddy' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'Named by EDGE_TRUST=cloudflare-aop: only connections that show the project\'s own Authenticated Origin Pulls certificate (docker/edge/origin-pull/ca.pem) reach a site.',
+    ],
     'docker/edge/shadow/off.caddy' => [
         'category' => 'infrastructure',
         'critical' => false,
@@ -234,6 +262,13 @@ return [
         'auto_update' => false,
         'preserve_executable' => false,
         'notes' => 'Keeps the origin certificate and key out of git. The directory holds the files of the project.',
+    ],
+    'docker/edge/origin-pull/.gitignore' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => false,
+        'preserve_executable' => false,
+        'notes' => 'Keeps keys out of git and says how to make the Authenticated Origin Pulls CA. The directory holds the files of the project.',
     ],
     'docker/edge/routes/README.caddy' => [
         'category' => 'infrastructure',

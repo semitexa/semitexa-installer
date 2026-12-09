@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-08T06:39:40+00:00",
+    "generated_at": "2026-12-09T13:31:43+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -533,8 +533,10 @@
         },
         {
             "path": "docker-compose.edge.yml",
-            "current_sha256": "4ce18bf4b94b798130f468b35711d06fc6c745cd4c07fa61ea828466ebbcd201",
+            "current_sha256": "76f26762bb4d308668ec1442f71fe32aa1c98f69c3a044ec5e903465f9180ef1",
             "previous_sha256": [
+                "5d6c70269722d1505fc2af3350f9385d5666632a02fbdbc69bac764fe988decd",
+                "4ce18bf4b94b798130f468b35711d06fc6c745cd4c07fa61ea828466ebbcd201",
                 "23c77b37b250a2a1e50eb3d6278bd62f8fcda07e821c97ca41e9fba3b4ee3697",
                 "2b8e83c537f3ef06b061f99c80c0d029cf07c5e1e3ddb3f0969c89749ed4069a"
             ],
@@ -693,8 +695,10 @@
         },
         {
             "path": "docker/edge/Caddyfile",
-            "current_sha256": "c92f4c64229d75388926f4f54561dd036ebbe906fb4091d1c57c5b1c7f6bb0bd",
+            "current_sha256": "a434618337a745d720fdf874e4845d9c9590b615d830fa5a003c053287714ca8",
             "previous_sha256": [
+                "d990b88ef9268fee669e2ab1362e81cf13c8bfe77c8a36771058a80a4a6e188b",
+                "c92f4c64229d75388926f4f54561dd036ebbe906fb4091d1c57c5b1c7f6bb0bd",
                 "2fcfc5e97910d79486e8765ce9c995158f404116f75a8e3f323ddce0c3ebe179",
                 "811121ae0431b54c5d4e04408dae0e6697553130a2532a731d644318c0d7f45f",
                 "74e8ac38cede6f1b563bc2d42628ff4d3d488679c54bc5e70ca04dc9f9827cb7",
@@ -740,6 +744,18 @@
             "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
         },
         {
+            "path": "docker/edge/origin-pull/.gitignore",
+            "current_sha256": "c7681c1ae9126176eed21c60a745d598aa916fb5dffbaf908a0b062bb7a7a449",
+            "previous_sha256": [
+                "5bb1d77f5ae3847fed3b30dbecc96f9545ac26cb7226663aee45ec5fb61db2e8"
+            ],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": false,
+            "preserve_executable": false,
+            "notes": "Keeps keys out of git and says how to make the Authenticated Origin Pulls CA. The directory holds the files of the project."
+        },
+        {
             "path": "docker/edge/origin/.gitignore",
             "current_sha256": "c776ad55ce6734ccd2eee608f98240366c99420c0ce01a6380b1e17fce35b022",
             "previous_sha256": [],
@@ -774,8 +790,10 @@
         },
         {
             "path": "docker/edge/shadow/on.caddy",
-            "current_sha256": "5707b1af8904b0ebe664eceeeab60b2f9c9806a4e7baf2a1797a2f5e41ce801b",
+            "current_sha256": "cce7dd3cefe848716c51d17ab56525376a9450cda139c0d4a72c69076a892abb",
             "previous_sha256": [
+                "4bda309b4ec26bdf3d4a47387d9dfd19b248af40310bdc85a19982327274a05c",
+                "5707b1af8904b0ebe664eceeeab60b2f9c9806a4e7baf2a1797a2f5e41ce801b",
                 "4d1b97a83098250f78891c377a121f3a254775208acb21e94436939a0a171733",
                 "b049c7499ee15689004253ee0d9dde8752a763998cfeca17a863eced647b3d4f",
                 "2964d50af2e2133aa86759c4d7f148d0e8837e409c9df68d817ada8a030c7c3e",
@@ -789,8 +807,10 @@
         },
         {
             "path": "docker/edge/sites/README.caddy",
-            "current_sha256": "8728f7f3c1df2aa33d84a83de042f81bbd378b37013f53ea6e1e07f55f200890",
+            "current_sha256": "082a2f046f983c6762d279138043138e2073d0c2f00c0687e0d07f1dfc91ebe7",
             "previous_sha256": [
+                "7f26d564e2640b032c6994323d6b081d54ec278520bfe7edd99be1b034bc1b20",
+                "8728f7f3c1df2aa33d84a83de042f81bbd378b37013f53ea6e1e07f55f200890",
                 "79b11b8a08873ac8bca355f4a1ba1528bd91848f9286c024ea37843f8122f841",
                 "29c7de4ab7f7e2285ce502deb8e391f44e2ae005d86eda9b52ec9d98e60eb031",
                 "62a5e5a5a7472f815ceb15c726bbf339d80580f41c13ec21cd8767fa01c86ee7",
@@ -803,14 +823,49 @@
             "notes": "Says what a project puts beside it. The directory holds the files of the project."
         },
         {
-            "path": "docker/edge/trust/cloudflare.caddy",
-            "current_sha256": "f2119e71f57053a78254dd203f96a16c0e84a087c907ea97a66c1bb84e98a528",
+            "path": "docker/edge/trust/cloudflare-aop.caddy",
+            "current_sha256": "a9b44f700a3a35e41fda548688eb516d73e6739fa8544ae00bc6a40094495f83",
             "previous_sha256": [],
             "category": "infrastructure",
             "critical": false,
             "auto_update": true,
             "preserve_executable": false,
+            "notes": "Named by EDGE_TRUST=cloudflare-aop: the client-IP part, the ranges of trust/cloudflare.caddy."
+        },
+        {
+            "path": "docker/edge/trust/cloudflare-aop.site.caddy",
+            "current_sha256": "3db39900a5421349435d22c58646ba5f30eae8e92c317acdae8868bd07add037",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_TRUST=cloudflare-aop: only connections that show the project's own Authenticated Origin Pulls certificate (docker/edge/origin-pull/ca.pem) reach a site."
+        },
+        {
+            "path": "docker/edge/trust/cloudflare.caddy",
+            "current_sha256": "d2dfeba7a7b8dc0d0f74cc17f64cebc1eb41825b538e625acdd9f3aa40f30b9c",
+            "previous_sha256": [
+                "81cb23588b8721d56ecc1d66ff1d435ba72185a7050a2ef9cc367613357fa951",
+                "f2119e71f57053a78254dd203f96a16c0e84a087c907ea97a66c1bb84e98a528"
+            ],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
             "notes": "The ranges Cloudflare publishes (cloudflare.com/ips-v4, /ips-v6). Refresh it when Cloudflare changes them."
+        },
+        {
+            "path": "docker/edge/trust/cloudflare.site.caddy",
+            "current_sha256": "ed764970139f1d0e93015e95d548943eac9eba6ba3d647214819010410fb72fd",
+            "previous_sha256": [
+                "9b95ba703a0f8f5150cd85c7a1984e968f6cb6e376202baf1627f2ecb81df3e4"
+            ],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_TRUST=cloudflare: the site-level part, empty; says why that mode believes any Cloudflare account."
         },
         {
             "path": "docker/edge/trust/none.caddy",
@@ -821,6 +876,18 @@
             "auto_update": true,
             "preserve_executable": false,
             "notes": "Named by EDGE_ISSUER or EDGE_TRUST."
+        },
+        {
+            "path": "docker/edge/trust/none.site.caddy",
+            "current_sha256": "1af4ea6b3fd9c9a91002943e6959c222dce9170658052f40b5d135072c3270c7",
+            "previous_sha256": [
+                "7bb71c0e21d1759a5ee86a30218b6069f7c640a51185316e981cc07f1105a0ec"
+            ],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "Named by EDGE_TRUST: the site-level part of the trust mode, empty here."
         },
         {
             "path": "phpstan-bootstrap.php",
