@@ -1,0 +1,50 @@
+# EDGE_TRUST=cloudflare-aop: Cloudflare in front of the edge, and the part that
+# proves it is OUR zone. Two snippets the Caddyfile uses; trust/none.site.caddy
+# and trust/cloudflare.site.caddy have the same two, empty. The client-IP part
+# is trust/cloudflare-aop.caddy, the same ranges as trust/cloudflare.caddy.
+#
+# An address in Cloudflare's ranges (trust/cloudflare.caddy) says only
+# "Cloudflare": every Cloudflare account leaves from them. A Worker in anyone's
+# account can fetch this server's address with our Host and write any
+# CF-Connecting-IP, and the edge believed it: the app's client IP (rate limits,
+# audit) was the caller's choice (tk-edge-cloudflare-trust-any-account-worker).
+# What proves our zone is Authenticated Origin Pulls with a certificate of the
+# project's own: Cloudflare shows it on every connection to the origin, and
+# only the zone it was uploaded to holds its key. Cloudflare's shared AOP
+# certificate proves nothing: any account can turn it on and show the same one.
+#
+#   docker/edge/origin-pull/ca.pem   the CA the project signed that client
+#                                    certificate with
+#
+# Without that file the edge does not start ("reading
+# /etc/caddy/origin-pull/ca.pem: no such file or directory", caddy 2.10.2): a
+# stopped edge is seen at once, an edge that believes anyone is not.
+#
+# The edge's own certificates are not touched by this: Let's Encrypt's HTTP-01
+# check comes to port 80, where no certificate is asked for. TLS-ALPN never
+# reached an origin behind Cloudflare's proxy, which ends TLS itself.
+
+# Inside a site's tls block (semitexa_tls and the shadow catch-all carry it): a
+# connection that shows no certificate signed by the project's CA ends in the
+# TLS handshake and reaches no site ("certificate required"; another CA's:
+# "unknown ca"). With client certificates asked for anywhere, Caddy also
+# refuses a request whose Host is not the name the handshake asked for (421),
+# so a handshake to one site cannot reach another.
+(semitexa_trust_tls) {
+	client_auth {
+		mode require_and_verify
+		trust_pool file /etc/caddy/origin-pull/ca.pem
+	}
+}
+
+# In the guard, before anything reaches the app: a request on a connection
+# that showed no certificate ends here, with no answer. It covers what the
+# handshake cannot: a site in sites/*.caddy whose tls block left
+# semitexa_trust_tls out, and plain HTTP on port 80, where there is no
+# handshake at all. Caddy asks for a certificate only where client_auth is
+# set, and this mode checks it against the CA, so a fingerprint here is one of
+# a verified certificate.
+(semitexa_trust_guard) {
+	@not_our_zone vars {tls_client_fingerprint} ""
+	abort @not_our_zone
+}

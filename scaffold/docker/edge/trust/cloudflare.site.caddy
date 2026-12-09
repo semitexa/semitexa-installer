@@ -1,0 +1,12 @@
+# EDGE_TRUST=cloudflare: the header is believed from Cloudflare's ranges
+# (trust/cloudflare.caddy) and nothing more is asked. Those ranges are every
+# Cloudflare account's: a Worker in anyone's account can fetch this server's
+# address with our Host and write its own CF-Connecting-IP, and the app takes it
+# for the client (tk-edge-cloudflare-trust-any-account-worker). Kept so that a
+# running edge does not stop on an update; EDGE_TRUST=cloudflare-aop closes it
+# (trust/cloudflare-aop.site.caddy says how). The two snippets, empty.
+(semitexa_trust_tls) {
+}
+
+(semitexa_trust_guard) {
+}

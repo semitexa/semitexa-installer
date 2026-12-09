@@ -1,0 +1,5 @@
+# EDGE_TRUST=cloudflare-aop: the client-IP part, the same as EDGE_TRUST=cloudflare
+# (trust/cloudflare.caddy holds the ranges). What it adds is in
+# trust/cloudflare-aop.site.caddy: only connections that show the project's own
+# Authenticated Origin Pulls certificate reach a site.
+import cloudflare.caddy

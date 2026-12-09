@@ -61,20 +61,20 @@ final class EdgeScaffoldTest extends TestCase
         // `up` without the overlay no longer knows the edge, so one left from
         // a start with EDGE_DOMAINS kept 80 and 443 open (review, installer#144).
         // Only the edge: --remove-orphans would take the project's other orphans.
-        self::assertDoesNotMatchRegularExpression('/^\s*\$_compose .*--remove-orphans/m', $m[0]);
+        self::assertDoesNotMatchRegularExpression('/^\s*\$_compose .*--remove-orphans/m', ($m[0] ?? ''));
         $this->project(['docker-compose.edge.yml']);
 
-        $calls = $this->runCompose($m[0], ['EDGE_DOMAINS' => ''], removalFails: false);
+        $calls = $this->runCompose(($m[0] ?? ''), ['EDGE_DOMAINS' => ''], removalFails: false);
         self::assertSame(0, $calls['status'], $calls['log']);
         self::assertSame("-f docker-compose.yml -f docker-compose.edge.yml rm --stop --force edge\nup -d", $calls['log']);
 
         // A removal that fails stops the start: the old edge would keep serving.
-        $calls = $this->runCompose($m[0], ['EDGE_DOMAINS' => ''], removalFails: true);
+        $calls = $this->runCompose(($m[0] ?? ''), ['EDGE_DOMAINS' => ''], removalFails: true);
         self::assertSame(1, $calls['status']);
         self::assertSame('-f docker-compose.yml -f docker-compose.edge.yml rm --stop --force edge', $calls['log'], 'no up after the failure');
         self::assertStringContainsString('could not be removed', $calls['stderr']);
 
-        $calls = $this->runCompose($m[0], ['EDGE_DOMAINS' => 'example.com'], removalFails: false);
+        $calls = $this->runCompose(($m[0] ?? ''), ['EDGE_DOMAINS' => 'example.com'], removalFails: false);
         self::assertSame('-f docker-compose.yml -f docker-compose.edge.yml up -d', $calls['log'], 'with EDGE_DOMAINS the edge is wanted');
     }
 
@@ -95,7 +95,7 @@ final class EdgeScaffoldTest extends TestCase
         $functions = '';
         foreach (['compose_args', 'compose_all_args'] as $function) {
             preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $f);
-            $functions .= $f[0] . "\n";
+            $functions .= ($f[0] ?? '') . "\n";
         }
         $values = '';
         foreach ($env as $key => $value) {
@@ -170,6 +170,76 @@ final class EdgeScaffoldTest extends TestCase
     }
 
     #[Test]
+    public function cloudflares_header_is_believed_only_from_the_projects_own_zone(): void
+    {
+        $caddyfile = (string) file_get_contents($this->root . '/docker/edge/Caddyfile');
+        $site = (string) file_get_contents($this->root . '/docker/edge/trust/cloudflare-aop.site.caddy');
+        $none = (string) file_get_contents($this->root . '/docker/edge/trust/none.site.caddy');
+        $plain = (string) file_get_contents($this->root . '/docker/edge/trust/cloudflare.site.caddy');
+        $aopServers = (string) file_get_contents($this->root . '/docker/edge/trust/cloudflare-aop.caddy');
+        $on = (string) file_get_contents($this->root . '/docker/edge/shadow/on.caddy');
+
+        // Cloudflare's ranges are every Cloudflare account's: a Worker in
+        // anyone's account fetched the origin with our Host and wrote its own
+        // CF-Connecting-IP, and the edge believed it
+        // (tk-edge-cloudflare-trust-any-account-worker). The proof of our zone
+        // is a client certificate signed by the project's own CA; measured on
+        // caddy 2.10.2: without it "certificate required", with another CA's
+        // "unknown ca", with it the request reached the app.
+        $snippet = static function (string $file, string $name): string {
+            self::assertSame(1, preg_match('/^\(' . $name . '\) \{\n(.*?)^\}$/ms', $file, $m), "snippet {$name}");
+
+            return $m[1];
+        };
+        self::assertSame(
+            "\tclient_auth {\n\t\tmode require_and_verify\n\t\ttrust_pool file /etc/caddy/origin-pull/ca.pem\n\t}\n",
+            $snippet($site, 'semitexa_trust_tls'),
+            'refused in the handshake; a mode that only asks, or a pool of system CAs, lets anyone in',
+        );
+        // What the handshake cannot cover: a site whose own tls block left the
+        // snippet out, and plain HTTP on port 80 (both measured: no answer).
+        self::assertSame(
+            "\t@not_our_zone vars {tls_client_fingerprint} \"\"\n\tabort @not_our_zone\n",
+            $snippet($site, 'semitexa_trust_guard'),
+        );
+        // EDGE_TRUST=none and the plain cloudflare mode: the same names, with
+        // nothing in them. cloudflare stays as it was so that an update never
+        // stops a running edge that has no ca.pem; cloudflare-aop is the opt-in.
+        foreach (['none' => $none, 'cloudflare' => $plain] as $mode => $file) {
+            // verify:accept-test-change empty is the claim: these modes ask for no certificate; the cloudflare-aop snippets above are asserted non-empty
+            self::assertSame('', $snippet($file, 'semitexa_trust_tls'), $mode);
+            self::assertSame('', $snippet($file, 'semitexa_trust_guard'), $mode);
+            self::assertDoesNotMatchRegularExpression('/client_auth|abort|trusted_proxies/', (string) preg_replace('/^#.*$/m', '', $file), $mode);
+        }
+        // cloudflare-aop believes the header from the same ranges as cloudflare.
+        self::assertSame("import cloudflare.caddy\n", (string) preg_replace('/^#.*\n/m', '', $aopServers));
+
+        // Both parts of a mode come from the one variable: the header is never
+        // believed without the certificate.
+        self::assertMatchesRegularExpression('/^\t\timport trust\/\{\$EDGE_TRUST:none\}\.caddy$/m', $caddyfile);
+        self::assertMatchesRegularExpression('/^import trust\/\{\$EDGE_TRUST:none\}\.site\.caddy$/m', $caddyfile);
+        // Every site the scaffold writes asks for the certificate: EDGE_DOMAINS
+        // and a project's sites through semitexa_tls, the catch-all in its own
+        // tls block (it is the policy for a client that names no host).
+        self::assertSame(1, preg_match('/^\(semitexa_tls\) \{\n(.*?)\n\}$/ms', $caddyfile, $tls));
+        self::assertSame("\ttls {\n\t\tprotocols tls1.2 tls1.3\n\t\timport semitexa_trust_tls\n\t}", $tls[1]);
+        self::assertMatchesRegularExpression('#^\ttls /etc/caddy/origin/cert\.pem /etc/caddy/origin/key\.pem \{\n(?:\t\t\#.*\n)*\t\timport semitexa_trust_tls\n\t\}$#m', $on);
+        // And every site that reaches the app passes the guard, EDGE_DOMAINS,
+        // semitexa_app and the catch-all alike.
+        self::assertSame(1, preg_match('/^\(semitexa_guard\) \{\n(.*?)\n\}$/ms', $caddyfile, $guard));
+        self::assertMatchesRegularExpression('/^\timport semitexa_trust_guard$/m', $guard[1]);
+        self::assertStringContainsString('import semitexa_trust_tls', (string) file_get_contents($this->root . '/docker/edge/sites/README.caddy'), 'a site with its own protocols is told to import it');
+
+        // The CA is the project's file; keys stay out of git, and the directory
+        // exists in every project, so the read-only mount never makes it as root.
+        $ignore = (string) file_get_contents($this->root . '/docker/edge/origin-pull/.gitignore');
+        self::assertMatchesRegularExpression('/^\*$/m', $ignore);
+        self::assertMatchesRegularExpression('/^!\.gitignore$/m', $ignore);
+        self::assertStringContainsString('extendedKeyUsage=clientAuth', $ignore, 'Go refuses a client certificate made for another use');
+        self::assertStringContainsString('docker/edge/origin-pull/ca.pem', (string) file_get_contents($this->root . '/docker-compose.edge.yml'));
+    }
+
+    #[Test]
     public function dev_tools_stay_off_the_internet_and_the_public_doors_stay_open(): void
     {
         $caddyfile = (string) file_get_contents($this->root . '/docker/edge/Caddyfile');
@@ -231,7 +301,7 @@ final class EdgeScaffoldTest extends TestCase
         self::assertMatchesRegularExpression('/^\t\timport semitexa_guard\n\t\timport semitexa_proxy\n\t\}$/m', $site[1]);
         // One origin certificate, never one asked for per host: an open
         // catch-all with on-demand TLS lets anyone make the edge ask for any name.
-        self::assertMatchesRegularExpression('#^\ttls /etc/caddy/origin/cert\.pem /etc/caddy/origin/key\.pem$#m', $site[1]);
+        self::assertMatchesRegularExpression('#^\ttls /etc/caddy/origin/cert\.pem /etc/caddy/origin/key\.pem \{$#m', $site[1]);
         self::assertStringNotContainsString('on_demand', $on);
         self::assertMatchesRegularExpression('/^\theader -Server$/m', $site[1], 'Caddy does not name itself on a shadow host');
 
@@ -239,7 +309,7 @@ final class EdgeScaffoldTest extends TestCase
         // policy of its own, the console's included (caddy 2.10.2, measured):
         // every named site the scaffold writes carries one.
         self::assertSame(1, preg_match('/^\(semitexa_tls\) \{\n(.*?)\n\}$/ms', $caddyfile, $tls));
-        self::assertMatchesRegularExpression('/^\ttls \{\n\t\tprotocols tls1\.2 tls1\.3\n\t\}$/m', $tls[1]);
+        self::assertMatchesRegularExpression('/^\ttls \{\n\t\tprotocols tls1\.2 tls1\.3\n\t\timport semitexa_trust_tls\n\t\}$/m', $tls[1]);
         self::assertSame(1, preg_match('/^\{\$EDGE_DOMAINS\} \{\n\timport semitexa_tls\n/m', $caddyfile), 'EDGE_DOMAINS has its own policy');
         // Not semitexa_app: a project site with a tls block of its own would
         // get two policies, and Caddy refuses to start on a different minimum
@@ -290,7 +360,7 @@ final class EdgeScaffoldTest extends TestCase
         self::assertStringContainsString('image: caddy:', $service[1]);
         self::assertDoesNotMatchRegularExpression('/^\s+depends_on:/m', $service[1], 'recreating the app must not restart the edge and drop every connection');
         self::assertMatchesRegularExpression('/^\s+docker-compose\.edge\.yml \\\\$/m', $compose, 'setup keeps a project\'s own copy, as with the other overlays');
-        foreach (['issuer/letsencrypt.caddy', 'issuer/letsencrypt-http01.caddy', 'issuer/internal.caddy', 'trust/none.caddy', 'trust/cloudflare.caddy', 'shadow/off.caddy', 'shadow/on.caddy'] as $file) {
+        foreach (['issuer/letsencrypt.caddy', 'issuer/letsencrypt-http01.caddy', 'issuer/internal.caddy', 'trust/none.caddy', 'trust/none.site.caddy', 'trust/cloudflare.caddy', 'trust/cloudflare.site.caddy', 'trust/cloudflare-aop.caddy', 'trust/cloudflare-aop.site.caddy', 'shadow/off.caddy', 'shadow/on.caddy'] as $file) {
             self::assertFileExists($this->root . '/docker/edge/' . $file, 'EDGE_ISSUER, EDGE_TRUST and EDGE_SHADOW name files that exist');
         }
     }
@@ -320,7 +390,7 @@ final class EdgeScaffoldTest extends TestCase
         $functions = '';
         foreach (['compose_args', 'compose_all_args'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must still exist in bin/semitexa");
-            $functions .= $m[0] . "\n";
+            $functions .= ($m[0] ?? '') . "\n";
         }
         $values = '';
         foreach ($env as $key => $value) {
