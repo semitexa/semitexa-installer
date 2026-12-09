@@ -238,13 +238,30 @@ final class ImagesBuiltElsewhereTest extends TestCase
     {
         $missing = $this->runShell('proxy_run_one_off_app routes:list', build: 'off', loaded: []);
         self::assertSame(1, $missing['status']);
-        self::assertStringContainsString('app image is not on this host: proj-app', $missing['stderr']);
+        self::assertStringContainsString('needs are not on this host: proj-app', $missing['stderr']);
         self::assertSame('', $missing['stdout'], 'stdout stays clean for mcp:serve');
         self::assertStringNotContainsString(' run ', $missing['compose'], 'refused before any run');
 
         $loaded = $this->runShell('proxy_run_one_off_app routes:list', build: 'off', loaded: ['proj-app']);
         self::assertSame(0, $loaded['status'], $loaded['stderr']);
         self::assertStringContainsString('fake run --rm -T --pull never ', $loaded['compose']);
+
+        // Without --no-deps the run starts app's dependencies too: each of
+        // their images counts, or compose builds the missing one (review,
+        // installer#155). `config --images app` lists them all.
+        $depMissing = $this->runShell('proxy_run_one_off_app orm:sync', build: 'off', loaded: ['proj-app'], noDeps: false);
+        self::assertSame(1, $depMissing['status']);
+        self::assertStringContainsString('needs are not on this host: mysql:8.4', $depMissing['stderr']);
+        self::assertSame('config --images app', $depMissing['compose'], 'listed, then refused before any run');
+
+        $unlisted = $this->runShell('proxy_run_one_off_app orm:sync', build: 'off', loaded: ['proj-app', 'mysql:8.4'], configFails: true, noDeps: false);
+        self::assertSame(1, $unlisted['status']);
+        self::assertStringContainsString('compose could not list them', $unlisted['stderr']);
+
+        $allLoaded = $this->runShell('proxy_run_one_off_app orm:sync', build: 'off', loaded: ['proj-app', 'mysql:8.4'], noDeps: false);
+        self::assertSame(0, $allLoaded['status'], $allLoaded['stderr']);
+        self::assertStringContainsString('config --images app', $allLoaded['compose']);
+        self::assertStringContainsString('fake run --rm -T --pull never --user', $allLoaded['compose']);
 
         $on = $this->runShell('proxy_run_one_off_app routes:list', build: 'on', loaded: []);
         self::assertSame(0, $on['status'], $on['stderr']);
@@ -258,7 +275,7 @@ final class ImagesBuiltElsewhereTest extends TestCase
      * @param ?string      $dotenvCompatibility COMPOSE_COMPATIBILITY as .env sets it
      * @return array{status: int, compose: string, stdout: string, stderr: string}
      */
-    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = '', array $env = [], ?string $dotenvCompatibility = null): array
+    private function runShell(string $call, string $build, array $loaded, bool $pullFails = false, bool $configFails = false, bool $configEmpty = false, string $appImage = '', array $env = [], ?string $dotenvCompatibility = null, bool $noDeps = true): array
     {
         $log = $this->tmp . '/compose.log';
         @unlink($log);
@@ -282,7 +299,7 @@ final class ImagesBuiltElsewhereTest extends TestCase
             . "  pull*) " . ($pullFails ? 'return 1' : 'return 0') . " ;;\n"
             . "esac; return 0; }\n"
             . "error() { echo \"\$*\" >&2; }\ninfo() { echo \"\$*\"; }\nwarn() { echo \"\$*\" >&2; }\n"
-            . "compose_bin() { echo " . escapeshellarg($this->tmp . '/fakecompose') . "; }\ncompose_args() { :; }\nagent_env_args() { :; }\none_off_needs_no_services() { return 1; }\nenv_export_compose_context() { :; }\n"
+            . "compose_bin() { echo " . escapeshellarg($this->tmp . '/fakecompose') . "; }\ncompose_args() { :; }\nagent_env_args() { :; }\none_off_needs_no_services() { return " . ($noDeps ? '0' : '1') . "; }\nenv_export_compose_context() { :; }\n"
             . $functions . $call;
         $proc = proc_open(['env', '-i', 'PATH=' . $this->tmp . ':/usr/bin:/bin', ...$env, 'sh', '-c', $sh], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         self::assertIsResource($proc);
