@@ -3360,6 +3360,9 @@ app_image_state() {
 # looked up is announced only with `or-unknown` (install, whose first run it
 # most likely is): a start must not promise a wait it cannot know of.
 app_image_build_notice() {
+    # Nothing is built under SEMITEXA_IMAGE_BUILD=off: a promised build would
+    # come just before the refusal that names the missing image.
+    images_built_here || return 0
     _abn_state=0
     app_image_state || _abn_state=$?
     case "$_abn_state:${1:-}" in
@@ -3831,7 +3834,8 @@ cmd_server_stop() {
 # down (semitexa.com, 2026-11-20). Start and restart then never build; they use
 # the images already loaded (docker save | ssh <host> docker load).
 images_built_here() {
-    case "$(env_val SEMITEXA_IMAGE_BUILD on)" in
+    # Any case: OFF or False ignored would build on the server (fail-open).
+    case "$(env_val SEMITEXA_IMAGE_BUILD on | tr '[:upper:]' '[:lower:]')" in
         off|0|false|no) return 1 ;;
     esac
     return 0
@@ -3843,8 +3847,20 @@ images_built_here() {
 # canonical YAML of `config`. `config --images app` is no answer: it lists every
 # image app depends on, and with the worker overlay that is the whole stack
 # (review, installer#145). Returns 1 when compose cannot say.
+# A service in a profile that is not active (cli, demo) is missing from plain
+# `config`: it is looked up again with every profile on. A compose too old for
+# `--profile '*'` cannot say, and the caller refuses as before.
 service_image() {
     _si_yaml="$(run_compose config)" || return 1
+    if ! service_image_from_config "$1" "$_si_yaml"; then
+        _si_yaml="$(run_compose --profile '*' config)" || return 1
+        service_image_from_config "$1" "$_si_yaml"
+    fi
+}
+
+# Usage: service_image_from_config <service> <canonical yaml>
+service_image_from_config() {
+    _si_yaml="$2"
     # COMPOSE_COMPATIBILITY names built images <project>_<service> (review,
     # installer#145). run_compose exports .env over the environment, so the
     # value compose sees is .env's, then the caller's; true as Go reads it.
@@ -3856,7 +3872,7 @@ service_image() {
         /^name: / { name = $2 }
         /^services:$/ { in_services = 1; next }
         in_services && /^[^ ]/ { in_services = 0 }
-        in_services && /^  [^ ]/ { current = $1; sub(/:$/, "", current); if (current == svc) found = 1; next }
+        in_services && /^  [^ ]/ { current = $1; sub(/:$/, "", current); gsub(/["\047]/, "", current); if (current == svc) found = 1; next }
         in_services && current == svc && /^    image: / { image = $2 }
         END {
             gsub(/"/, "", image); gsub(/"/, "", name)
@@ -5362,16 +5378,39 @@ proxy_run_one_off_app() {
     if one_off_needs_no_services "$@"; then
         _no_deps='--no-deps'
     fi
+    # Under SEMITEXA_IMAGE_BUILD=off `run` would build a missing image or pull
+    # one, and --pull never does not stop a build: the one-off refuses unless
+    # every image it starts is loaded. With --no-deps that is the app's own;
+    # otherwise its dependencies' too, setup among them (review, installer#155).
+    _no_pull=''
+    if ! images_built_here; then
+        _no_pull='--pull never'
+        _ooa_unread=''
+        if [ -n "$_no_deps" ]; then
+            _ooa_found="$(service_own_image_not_loaded app)" || _ooa_unread=1
+        else
+            _ooa_found="$(images_not_loaded app)" || _ooa_unread=1
+        fi
+        # shellcheck disable=SC2086 # one word per image
+        _ooa_missing="$(printf '%s ' $_ooa_found)"
+        _ooa_missing="${_ooa_missing% }"
+        if [ -n "$_ooa_unread" ] || [ -n "$_ooa_missing" ]; then
+            error "SEMITEXA_IMAGE_BUILD=off and the images this command needs are not on this host${_ooa_missing:+: $_ooa_missing}${_ooa_unread:+ (compose could not list them)}."
+            # stderr: under mcp:serve stdout carries protocol messages only.
+            info "Load them here first: docker save <image> | ssh <host> docker load" >&2
+            return 1
+        fi
+    fi
     (
         env_export_compose_context
         # Run as the host user: a root one-off writing into the bind-mounted
         # project leaves root:0600 files the host user cannot read.
         if [ -t 0 ] && [ -t 1 ]; then
             # shellcheck disable=SC2086
-            $_compose $_overlays run --rm $_no_deps $_agent_env --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
+            $_compose $_overlays run --rm $_no_pull $_no_deps $_agent_env --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
         else
             # shellcheck disable=SC2086
-            $_compose $_overlays run --rm -T $_no_deps $_agent_env --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
+            $_compose $_overlays run --rm -T $_no_pull $_no_deps $_agent_env --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
         fi
     )
 }
