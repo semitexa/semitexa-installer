@@ -236,7 +236,10 @@ final class EdgeScaffoldTest extends TestCase
         self::assertMatchesRegularExpression('/^\*$/m', $ignore);
         self::assertMatchesRegularExpression('/^!\.gitignore$/m', $ignore);
         self::assertStringContainsString('extendedKeyUsage=clientAuth', $ignore, 'Go refuses a client certificate made for another use');
-        self::assertStringContainsString('docker/edge/origin-pull/ca.pem', (string) file_get_contents($this->root . '/docker-compose.edge.yml'));
+        // The CA reaches Caddy through the edge service's mount of docker/edge,
+        // read-only, at the path trust_pool reads (installer#154 review).
+        self::assertSame(1, preg_match('/\n  edge:\n((?:    .*\n|\n)*)/', (string) file_get_contents($this->root . '/docker-compose.edge.yml'), $service));
+        self::assertMatchesRegularExpression('#^\s+- \./docker/edge:/etc/caddy:ro$#m', $service[1] ?? '');
     }
 
     #[Test]
