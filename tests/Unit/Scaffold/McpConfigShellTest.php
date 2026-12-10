@@ -78,7 +78,16 @@ final class McpConfigShellTest extends TestCase
     #[Test]
     public function an_agents_call_starts_the_relay(): void
     {
-        $ran = $this->mcp(hasCompose: true, env: [], relay: true);
+        $ran = $this->mcp(hasCompose: true, env: [], relay: 'mcp-dev');
+
+        self::assertSame([0, ['php ' . $this->root . '/vendor/semitexa/mcp-dev/bin/mcp-relay.php ' . $this->root . '/bin/semitexa mcp --x RELAYED=1']], $ran);
+    }
+
+    /** A project still on semitexa/mcp from before the split keeps its relay. */
+    #[Test]
+    public function a_project_before_the_mcp_split_keeps_its_relay(): void
+    {
+        $ran = $this->mcp(hasCompose: true, env: [], relay: 'mcp');
 
         self::assertSame([0, ['php ' . $this->root . '/vendor/semitexa/mcp/bin/mcp-relay.php ' . $this->root . '/bin/semitexa mcp --x RELAYED=1']], $ran);
     }
@@ -92,7 +101,7 @@ final class McpConfigShellTest extends TestCase
     #[Test]
     public function the_relays_first_start_runs_the_server_not_another_relay(): void
     {
-        $ran = $this->mcp(hasCompose: true, env: ['SEMITEXA_MCP_RELAYED' => '1'], relay: true);
+        $ran = $this->mcp(hasCompose: true, env: ['SEMITEXA_MCP_RELAYED' => '1'], relay: 'mcp-dev');
 
         self::assertSame([0, ['one-off mcp:serve --x']], $ran);
     }
@@ -108,9 +117,10 @@ final class McpConfigShellTest extends TestCase
 
     /**
      * @param array<string, string> $env what the caller sets; by default the relay's restart
+     * @param string|null $relay the package that ships the relay, or none
      * @return array{int, list<string>} the exit status and what ran, one line each
      */
-    private function mcp(bool $hasCompose, array $env = ['SEMITEXA_MCP_RELAYED' => '1', 'SEMITEXA_MCP_DIRECT' => '1'], bool $relay = false): array
+    private function mcp(bool $hasCompose, array $env = ['SEMITEXA_MCP_RELAYED' => '1', 'SEMITEXA_MCP_DIRECT' => '1'], ?string $relay = null): array
     {
         $this->root = sys_get_temp_dir() . '/semitexa-mcp-' . uniqid();
         mkdir($this->root . '/vendor/bin', 0o755, true);
@@ -120,9 +130,9 @@ final class McpConfigShellTest extends TestCase
         // The relay is shown with the marker it was started with: its children inherit it.
         file_put_contents($this->root . '/bin/php', "#!/bin/sh\ncase \"\$1\" in *mcp-relay.php) echo \"php \$* RELAYED=\${SEMITEXA_MCP_RELAYED:-}\"; exit 0 ;; esac\necho \"php \$*\"\n");
         chmod($this->root . '/bin/php', 0o755);
-        if ($relay) {
-            mkdir($this->root . '/vendor/semitexa/mcp/bin', 0o755, true);
-            touch($this->root . '/vendor/semitexa/mcp/bin/mcp-relay.php');
+        if ($relay !== null) {
+            mkdir($this->root . '/vendor/semitexa/' . $relay . '/bin', 0o755, true);
+            touch($this->root . '/vendor/semitexa/' . $relay . '/bin/mcp-relay.php');
         }
         $vars = '';
         foreach ($env as $name => $value) {
