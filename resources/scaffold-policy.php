@@ -165,6 +165,13 @@ return [
         'preserve_executable' => false,
         'notes' => 'The local router\'s labels on the app: its .test domains and port, filled by bin/semitexa on every compose call. Names only the app, which every project runs.',
     ],
+    'docker-compose.router-net.yml' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'The app on the shared local router\'s network, so its route outlives a recreate. bin/semitexa loads it only when the router_default network exists on this machine.',
+    ],
     'docker-compose.edge.yml' => [
         'category' => 'infrastructure',
         'critical' => false,

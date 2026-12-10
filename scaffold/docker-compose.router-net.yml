@@ -1,0 +1,25 @@
+# The app on the shared local router's network (tk-router-shared-network): the
+# router reaches it by its container name there, so an app recreated, or a
+# project taken down and up, keeps its route without the router being told.
+#
+# bin/semitexa adds this file to a compose call only when the router_default
+# network exists on this machine (made by local-router:init and server:start).
+# Prod, CI and a machine without the local router never load it. A plain
+# `docker compose up` does not load it either; local-router:doctor says so.
+#
+# Only the app joins: the database, cache and broker stay on the project's own
+# network. Every project's app is on this one network, so the upstream is the
+# container's own name, never the service name "app", which all of them share.
+# For the same reason the app reaches itself at 127.0.0.1, never at
+# http://app: from inside an app container that name can answer with another
+# project's app (measured 2026-12-10). The project's other services, on its own
+# network only, still reach their app as "app".
+services:
+  app:
+    networks:
+      default: {}
+      router_default: {}
+
+networks:
+  router_default:
+    external: true

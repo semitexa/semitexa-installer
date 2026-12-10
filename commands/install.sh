@@ -126,6 +126,8 @@ cp /installer/scaffold/docker/e2e-runner/Dockerfile        /app/docker/e2e-runne
 cp /installer/scaffold/docker-compose.edge.yml             /app/docker-compose.edge.yml
 # The local router's labels on the app: loaded on every compose call.
 cp /installer/scaffold/docker-compose.router.yml           /app/docker-compose.router.yml
+# The app on the local router's network: loaded only where that network exists.
+cp /installer/scaffold/docker-compose.router-net.yml       /app/docker-compose.router-net.yml
 # The contents, into the directory: a --force run over a project that has it
 # refreshes the framework's files in place (cp -R of the directory nested a
 # second edge/ inside the first). A project's own files in routes/ and sites/
@@ -219,6 +221,7 @@ chown "${_uid}:${_gid}" \
     /app/docker-compose.e2e.yml \
     /app/docker-compose.edge.yml \
     /app/docker-compose.router.yml \
+    /app/docker-compose.router-net.yml \
     /app/playwright.config.ts \
     /app/docker-compose.override.yml.example \
     /app/.env.default \

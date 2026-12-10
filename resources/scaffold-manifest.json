@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-10T03:36:37+00:00",
+    "generated_at": "2026-12-10T21:41:54+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -310,8 +310,9 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "e6e094538dcccc445cd9216a53f2ceca071765f80c9442a68cdb5082f1a76b03",
+            "current_sha256": "54f8b0e1d20839f99b8e1f299f62f153b689d7c7079fd87357a15d23b0490e39",
             "previous_sha256": [
+                "e6e094538dcccc445cd9216a53f2ceca071765f80c9442a68cdb5082f1a76b03",
                 "718cfbe3227309b14b5610043e357d3f60e6069b7360a2adfcf3bc2b125fbe28",
                 "93f35835938d6eda6e98e68a0dc30c4d6af9b716ada0f85dc7b17b3ea777a847",
                 "ee1274fa013ba62fa34937e7ee46469ebbf5445e655226a5e86cb60d6761351b",
@@ -606,6 +607,16 @@
             "notes": ""
         },
         {
+            "path": "docker-compose.router-net.yml",
+            "current_sha256": "6c55270d265ff9f921a2c6a9084192c10ddae30134c575315d52b0af20c26674",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "The app on the shared local router's network, so its route outlives a recreate. bin/semitexa loads it only when the router_default network exists on this machine."
+        },
+        {
             "path": "docker-compose.router.yml",
             "current_sha256": "d1fe24cb508040f060ac35269770210bb42a0b8343cc19b1eb30de60269809bf",
             "previous_sha256": [],
@@ -654,8 +665,9 @@
         },
         {
             "path": "docker-compose.yml",
-            "current_sha256": "10fe02b46e212276b015514dc045b2d48d7f0e8b96b252c134ec19982ce367a5",
+            "current_sha256": "303821e3a6468cf9e8b2f5d8f72039d0c91654e466828af20f6ff74fb7045b18",
             "previous_sha256": [
+                "10fe02b46e212276b015514dc045b2d48d7f0e8b96b252c134ec19982ce367a5",
                 "e72605d978eef9ca528001ba567e17ca6912fd2d00930b2b3982cea4095c33d7",
                 "728b6064603a662debd9127d1fc4ac34ff2e358dc86a9cbf7d0fd861fec6f0a6",
                 "84228b7046a3e8402fa12d223dc10d46b4eae03d3ba4720e7b75cb807217ccbf",

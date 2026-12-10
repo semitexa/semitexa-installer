@@ -97,6 +97,30 @@ final class RouterContainerRouteTest extends TestCase
     }
 
     /**
+     * tk-router-shared-network: an app on the router's own network
+     * (docker-compose.router-net.yml) is routed over it, not over its
+     * project's network, so a recreate or a down keeps the route.
+     */
+    #[Test]
+    public function an_app_on_the_router_network_is_routed_over_it(): void
+    {
+        $stub = (string) file_get_contents($this->root . '/stub/docker');
+        $stub = str_replace("cid-shop') printf 'shop_default\\n\\n'", "cid-shop') printf 'router_default\\nshop_default\\n\\n'", $stub, $count);
+        self::assertSame(1, $count, 'the stub names the app networks');
+        file_put_contents($this->root . '/stub/docker', $stub);
+        $this->entry('shop.test', '');
+
+        $this->runScript('router_attach_project');
+
+        $entry = (string) file_get_contents($this->root . '/home/.semitexa/router/registry/domains/shop.test.env');
+        self::assertStringContainsString("UPSTREAM_CONTAINER=shop-app-1\nUPSTREAM_NETWORK=router_default\nUPSTREAM_CONTAINER_PORT=9507\n", $entry);
+        $calls = (string) file_get_contents($this->log);
+        self::assertStringContainsString("network connect router_default semitexa-router-proxy\n", $calls, 'the log holds the calls made');
+        self::assertStringNotContainsString('shop_default semitexa-router-proxy', $calls, 'the router is not put on the project network');
+        self::assertStringContainsString('reverse_proxy shop-app-1:9507 {', $this->domains());
+    }
+
+    /**
      * tk-router-caddy-instead-of-nginx: a router an older scaffold started
      * still runs nginx, which has no caddy to exec. Its config is left as it
      * was until a start moves it to the Caddy pin (router_refresh_image); a
