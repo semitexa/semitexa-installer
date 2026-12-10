@@ -59,6 +59,51 @@ final class RouterLabelsTest extends TestCase
         self::assertSame('-f docker-compose.yml -f docker-compose.router.yml -f docker-compose.override.yml', $this->run_('compose_all_args'));
     }
 
+    /**
+     * tk-router-shared-network: the app joins the router's network only on a
+     * machine that has it. Prod and CI have no router_default, and an up there
+     * would fail on an external network that does not exist.
+     */
+    #[Test]
+    public function the_router_network_overlay_is_loaded_only_where_the_network_exists(): void
+    {
+        touch($this->tmp . '/docker-compose.router.yml');
+        touch($this->tmp . '/docker-compose.router-net.yml');
+        $here = 'docker(){ [ "$*" = "network inspect router_default" ]; }; ';
+        $absent = 'docker(){ return 1; }; ';
+
+        self::assertSame('-f docker-compose.yml -f docker-compose.router.yml -f docker-compose.router-net.yml', $this->run_($here . 'compose_args'));
+        self::assertSame('-f docker-compose.yml -f docker-compose.router-net.yml -f docker-compose.router.yml', $this->run_($here . 'compose_all_args'));
+        self::assertSame('-f docker-compose.yml -f docker-compose.router.yml', $this->run_($absent . 'compose_args'));
+        self::assertSame('-f docker-compose.yml -f docker-compose.router.yml', $this->run_($absent . 'compose_all_args'));
+        unlink($this->tmp . '/docker-compose.router-net.yml');
+        self::assertSame('-f docker-compose.yml -f docker-compose.router.yml', $this->run_($here . 'compose_args'), 'a project without the file is as before');
+    }
+
+    #[Test]
+    public function the_overlay_puts_only_the_app_on_the_external_router_network(): void
+    {
+        $yml = (string) file_get_contents($this->root . '/docker-compose.router-net.yml');
+
+        // One service, the app, and one network, the router's.
+        self::assertSame(2, preg_match_all('/^  [a-z][a-z0-9_-]*:$/m', $yml, $services), implode(',', $services[0]));
+        self::assertSame(['  app:', '  router_default:'], $services[0]);
+        self::assertStringContainsString("      default: {}\n      router_default: {}\n", $yml, 'the app keeps its project network');
+        self::assertStringContainsString("  router_default:\n    external: true\n", $yml);
+    }
+
+    #[Test]
+    public function the_doctor_names_an_app_that_is_not_on_the_router_network(): void
+    {
+        $docker = "docker(){ case \"\$*\" in 'network inspect router_default') return 0 ;; "
+            . "'ps -q --filter label=semitexa.router.domains') printf 'c1\\nc2\\n' ;; "
+            . "*Networks*' c1') printf 'router_default\\nshop_default\\n' ;; *Networks*' c2') printf 'blog_default\\n' ;; "
+            . "*.Name*' c2') echo /blog-app-1 ;; esac; }; ";
+
+        self::assertSame("WARN Not on the router's network (router_default): blog-app-1. Its route is lost when the container is recreated; in that project, bin/semitexa update (for docker-compose.router-net.yml), then server:start, puts it on.", $this->run_($docker . 'router_net_membership'));
+        self::assertSame("OK Every running app with router labels is on the router's network.", $this->run_(str_replace("printf 'c1\\nc2\\n'", 'echo c1', $docker) . 'router_net_membership'));
+    }
+
     #[Test]
     public function the_label_is_the_test_domains_the_env_names_whatever_the_caller_set(): void
     {
@@ -107,7 +152,7 @@ final class RouterLabelsTest extends TestCase
     {
         $script = (string) file_get_contents($this->root . '/bin/semitexa');
         $functions = '';
-        foreach (['compose_args', 'compose_all_args', 'docker_is_rootless', 'env_export_compose_context', 'router_collect_project_domains', 'router_validate_domain', 'registry_entry_load', 'router_label_parity'] as $function) {
+        foreach (['compose_args', 'compose_all_args', 'docker_is_rootless', 'env_export_compose_context', 'router_collect_project_domains', 'router_validate_domain', 'registry_entry_load', 'router_label_parity', 'router_net_membership'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must still exist in bin/semitexa");
             $functions .= $m[0] . "\n";
         }
