@@ -2829,8 +2829,14 @@ $_rlp_d
 # changes nothing (tk-router-shared-network).
 router_net_membership() {
     docker network inspect router_default >/dev/null 2>&1 || return 0
+    # Asked first and checked: a docker ps that failed listed nothing, and the
+    # loop below then said every app was on the network (review, installer#157).
+    if ! _rnm_ids="$(docker ps -q --filter label=semitexa.router.domains 2>/dev/null)"; then
+        info "Router network membership not checked: docker ps did not answer."
+        return 0
+    fi
     _rnm_off=''
-    for _rnm_id in $(docker ps -q --filter label=semitexa.router.domains 2>/dev/null); do
+    for _rnm_id in $_rnm_ids; do
         _rnm_nets="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$_rnm_id" 2>/dev/null || true)"
         printf '%s\n' "$_rnm_nets" | grep -Fx -- router_default >/dev/null 2>&1 && continue
         _rnm_off="$_rnm_off $(docker inspect -f '{{.Name}}' "$_rnm_id" 2>/dev/null | sed 's#^/##')"

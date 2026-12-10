@@ -102,6 +102,8 @@ final class RouterLabelsTest extends TestCase
 
         self::assertSame("WARN Not on the router's network (router_default): blog-app-1. Its route is lost when the container is recreated; in that project, bin/semitexa update (for docker-compose.router-net.yml), then server:start, puts it on.", $this->run_($docker . 'router_net_membership'));
         self::assertSame("OK Every running app with router labels is on the router's network.", $this->run_(str_replace("printf 'c1\\nc2\\n'", 'echo c1', $docker) . 'router_net_membership'));
+        $failing = "docker(){ case \"\$*\" in 'network inspect router_default') return 0 ;; *) return 1 ;; esac; }; ";
+        self::assertSame('INFO Router network membership not checked: docker ps did not answer.', $this->run_($failing . 'router_net_membership'), 'a docker ps that failed is not every app on the network');
     }
 
     #[Test]
