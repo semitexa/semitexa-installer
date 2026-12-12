@@ -10,7 +10,11 @@ services:
       - path: .env
         required: false
     environment:
-      APP_ENV: dev
+      # test, never dev: RefreshesTables (semitexa/testing) empties tables only
+      # under APP_ENV=test and refuses anything else, so under dev every
+      # consumer test that refreshes a table failed. The host's own .env stays
+      # dev; this is the PHPUnit container only.
+      APP_ENV: test
       APP_DEBUG: "1"
       # The app and scheduler get these from docker-compose.mysql.yml; this
       # service is not in that file, so it has to say them itself.
