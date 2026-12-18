@@ -51,7 +51,7 @@ final class ARouterRenderThatFailsIsSaidTest extends TestCase
         $functions = '';
         foreach ([
             'router_ensure_dirs', 'registry_entry_load', 'router_validate_domain', 'router_port_normalize', 'router_route_admit',
-            'router_render', 'router_apply_app_port_to_domains', 'router_start_for_mode',
+            'router_render', 'router_apply_app_port_to_domains', 'router_start_for_mode', 'host_os',
         ] as $name) {
             $functions .= self::function($name) . "\n";
         }

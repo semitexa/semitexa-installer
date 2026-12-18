@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Installer\Tests\Unit\Scaffold;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * tk-router-test-resolver-macos-windows: dns mode bound .test to the router only
+ * through systemd-resolved, so on macOS and Windows a .test name resolved nowhere
+ * and nothing said so. macOS now gets /etc/resolver/test (nameserver 127.0.0.1,
+ * port 5553); Windows an NRPT rule for .test to 127.0.0.1, where the router's
+ * dnsmasq also answers on port 53, since a rule names no port. Each says what it
+ * set up, and refuses loudly, with the command to run, when it cannot.
+ */
+final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
+{
+    private const NRPT_ADD = "Add-DnsClientNrptRule -Namespace '.test' -NameServers '127.0.0.1' -Comment 'semitexa-router'";
+
+    private string $tmp = '';
+
+    protected function setUp(): void
+    {
+        $this->tmp = sys_get_temp_dir() . '/semitexa-test-resolver-' . bin2hex(random_bytes(6));
+        mkdir($this->tmp . '/bin', 0o777, true);
+
+        // powershell.exe answers the rule lookup with $NRPT_EXISTS and logs every add.
+        file_put_contents($this->tmp . '/bin/powershell.exe', "#!/bin/sh\n"
+            . 'case "$*" in *Get-DnsClientNrptRule*) [ "${NRPT_EXISTS:-0}" = 1 ]; exit $? ;; esac' . "\n"
+            . 'printf "%s\n" "$*" >> "$T/powershell.log"; exit "${NRPT_ADD_STATUS:-0}"' . "\n");
+        // net session succeeds only for an administrator.
+        file_put_contents($this->tmp . '/bin/net', "#!/bin/sh\n" . '[ "${IS_ADMIN:-0}" = 1 ]' . "\n");
+        chmod($this->tmp . '/bin/powershell.exe', 0o755);
+        chmod($this->tmp . '/bin/net', 0o755);
+
+        $functions = '';
+        foreach ([
+            'tty_available', 'sudo_ready', 'host_os', 'router_confirm_system_change',
+            'router_configure_macos_resolver', 'router_configure_windows_nrpt', 'router_configure_test_resolver',
+        ] as $name) {
+            $functions .= self::function($name) . "\n";
+        }
+        self::assertSame(1, preg_match('/^ROUTER_WINDOWS_NRPT_ADD=.*$/m', self::script(), $add));
+
+        file_put_contents($this->tmp . '/resolver.sh', 'export T=' . escapeshellarg($this->tmp) . "\n"
+            . 'PATH="$T/bin:$PATH"; C_YELLOW=; C_RESET=; ROUTER_MACOS_RESOLVER="$T/etc/resolver/test"' . "\n"
+            . 'info() { printf "INFO %s\n" "$*"; }; success() { printf "OK %s\n" "$*"; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
+            . $add[0] . "\n"
+            . $functions
+            // After the real ones: no TTY here, and sudo runs the command as it is.
+            . 'tty_available() { return 1; }; sudo_ready() { [ "${SUDO_FREE:-1}" = 1 ]; }; sudo() { "$@"; }' . "\n"
+            . 'uname() { echo "$FAKE_UNAME"; }; router_configure_resolved_for_test() { echo "systemd-resolved"; }' . "\n");
+    }
+
+    protected function tearDown(): void
+    {
+        shell_exec('rm -rf ' . escapeshellarg($this->tmp));
+    }
+
+    #[Test]
+    public function on_a_mac_one_resolver_file_sends_test_to_the_router_once(): void
+    {
+        $out = $this->shell('FAKE_UNAME=Darwin; router_configure_test_resolver; echo "status=$?"');
+
+        self::assertSame([
+            'INFO Shared Semitexa router is not yet bound to .test on this Mac.',
+            "OK Created {$this->tmp}/etc/resolver/test: .test names resolve through the shared router.",
+            'status=0',
+        ], $out);
+        self::assertSame("nameserver 127.0.0.1\nport 5553\n", file_get_contents($this->tmp . '/etc/resolver/test'));
+
+        self::assertSame(['status=0'], $this->shell('FAKE_UNAME=Darwin; router_configure_test_resolver; echo "status=$?"'), 'set up already: nothing said');
+    }
+
+    #[Test]
+    public function on_a_mac_that_cannot_ask_for_sudo_it_refuses_with_the_command_to_run(): void
+    {
+        $out = $this->shell('FAKE_UNAME=Darwin; SUDO_FREE=0; router_configure_test_resolver; echo "status=$?"');
+
+        self::assertSame([
+            'INFO Shared Semitexa router is not yet bound to .test on this Mac.',
+            'WARN Skipping the .test resolver on macOS (no TTY and sudo requires a password).',
+            "WARN .test names do not resolve on this Mac until {$this->tmp}/etc/resolver/test exists: "
+                . "printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee {$this->tmp}/etc/resolver/test",
+            'status=1',
+        ], $out);
+        self::assertFileDoesNotExist($this->tmp . '/etc/resolver/test');
+    }
+
+    #[Test]
+    public function on_windows_an_administrator_gets_the_nrpt_rule_added(): void
+    {
+        $out = $this->shell('FAKE_UNAME=MINGW64_NT-10.0-22631; export IS_ADMIN=1; router_configure_test_resolver; echo "status=$?"');
+
+        self::assertSame([
+            'INFO Shared Semitexa router is not yet bound to .test on this Windows machine.',
+            'OK Added an NRPT rule: .test names resolve through the shared router (127.0.0.1:53).',
+            'status=0',
+        ], $out);
+        self::assertSame('-NoProfile -NonInteractive -Command ' . self::NRPT_ADD . "\n", file_get_contents($this->tmp . '/powershell.log'));
+    }
+
+    #[Test]
+    public function on_windows_a_rule_already_there_is_left_alone(): void
+    {
+        self::assertSame(['status=0'], $this->shell('FAKE_UNAME=MSYS_NT-10.0; export NRPT_EXISTS=1 IS_ADMIN=1; router_configure_test_resolver; echo "status=$?"'));
+        self::assertFileDoesNotExist($this->tmp . '/powershell.log', 'nothing added');
+    }
+
+    #[Test]
+    public function on_windows_without_an_administrator_it_refuses_with_the_command_to_run(): void
+    {
+        $out = $this->shell('FAKE_UNAME=MINGW64_NT-10.0; export IS_ADMIN=0; router_configure_test_resolver; echo "status=$?"');
+
+        self::assertSame([
+            'INFO Shared Semitexa router is not yet bound to .test on this Windows machine.',
+            'WARN .test names do not resolve here until an NRPT rule sends them to the router, and adding one needs an administrator. '
+                . 'In an administrator PowerShell run: ' . self::NRPT_ADD,
+            'status=1',
+        ], $out);
+        self::assertFileDoesNotExist($this->tmp . '/powershell.log', 'nothing added');
+    }
+
+    #[Test]
+    public function on_windows_a_failed_add_is_said(): void
+    {
+        $out = $this->shell('FAKE_UNAME=CYGWIN_NT-10.0; export IS_ADMIN=1 NRPT_ADD_STATUS=1; router_configure_test_resolver; echo "status=$?"');
+
+        self::assertSame('WARN Could not add the NRPT rule: .test names do not resolve here. In an administrator PowerShell run: ' . self::NRPT_ADD, $out[1] ?? null);
+        self::assertSame('status=1', $out[2] ?? null);
+    }
+
+    #[Test]
+    public function linux_keeps_systemd_resolved_and_another_system_is_told_what_to_do(): void
+    {
+        self::assertSame(['systemd-resolved', 'status=0'], $this->shell('FAKE_UNAME=Linux; router_configure_test_resolver; echo "status=$?"'));
+        self::assertSame([
+            'WARN No .test resolver set up on FreeBSD: point .test at 127.0.0.1:5553 by hand, or use hosts mode (bin/semitexa local-domain:mode hosts).',
+        ], $this->shell('FAKE_UNAME=FreeBSD; router_configure_test_resolver'));
+    }
+
+    #[Test]
+    public function dns_mode_runs_the_resolver_of_the_system_and_windows_publishes_dnsmasq_on_53(): void
+    {
+        $apply = self::function('router_apply_name_resolution');
+        self::assertStringContainsString("router_configure_test_resolver || true\n", $apply, 'a resolver that could not be set up does not stop the registration');
+
+        $compose = self::function('router_generate_compose');
+        self::assertStringContainsString('- "127.0.0.1:5553:53/tcp"$_rc_dns_also' . "\n", $compose);
+        self::assertSame(1, preg_match('/if \[ "\$\(host_os\)" = windows \]; then\n\s+_rc_dns_also=\'\n\s+- "127\.0\.0\.1:53:53\/udp"\n\s+- "127\.0\.0\.1:53:53\/tcp"\'\n\s+fi/', $compose), 'only Windows publishes 53, on loopback');
+    }
+
+    /** @return list<string> */
+    private function shell(string $snippet): array
+    {
+        $sh = '. ' . escapeshellarg($this->tmp . '/resolver.sh') . "\n" . $snippet;
+        $raw = (string) shell_exec('env -i PATH=/usr/bin:/bin ' . self::sh() . ' -c ' . escapeshellarg($sh) . ' 2>&1');
+
+        return array_values(array_filter(explode("\n", $raw), static fn (string $line): bool => $line !== ''));
+    }
+
+    /** The shell under test: sh, or the one SEMITEXA_TEST_SH names (dash, bash, "busybox sh"). */
+    private static function sh(): string
+    {
+        $sh = getenv('SEMITEXA_TEST_SH');
+
+        return \is_string($sh) && preg_match('/^[a-z]+( sh)?$/', $sh) === 1 ? $sh : 'sh';
+    }
+
+    private static function function(string $name): string
+    {
+        self::assertSame(1, preg_match('/^' . preg_quote($name, '/') . '\(\) \{\n.*?^\}$/ms', self::script(), $m), $name . ' must still exist in bin/semitexa');
+
+        return $m[0];
+    }
+
+    private static function script(): string
+    {
+        return (string) file_get_contents(\dirname(__DIR__, 3) . '/scaffold/bin/semitexa');
+    }
+}
