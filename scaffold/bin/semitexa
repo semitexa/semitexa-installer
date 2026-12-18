@@ -2505,7 +2505,7 @@ port 5553'
     if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
         return 0
     fi
-    _rmr_by_hand="printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee $ROUTER_MACOS_RESOLVER"
+    _rmr_by_hand="sudo mkdir -p $(dirname "$ROUTER_MACOS_RESOLVER") && printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee $ROUTER_MACOS_RESOLVER"
     info "Shared Semitexa router is not yet bound to .test on this Mac."
     if ! router_confirm_system_change "Create $ROUTER_MACOS_RESOLVER so .test names resolve through the router? (requires sudo)" "the .test resolver on macOS"; then
         warn ".test names do not resolve on this Mac until $ROUTER_MACOS_RESOLVER exists: $_rmr_by_hand"

@@ -83,7 +83,7 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
             'INFO Shared Semitexa router is not yet bound to .test on this Mac.',
             'WARN Skipping the .test resolver on macOS (no TTY and sudo requires a password).',
             "WARN .test names do not resolve on this Mac until {$this->tmp}/etc/resolver/test exists: "
-                . "printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee {$this->tmp}/etc/resolver/test",
+                . "sudo mkdir -p {$this->tmp}/etc/resolver && printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee {$this->tmp}/etc/resolver/test",
             'status=1',
         ], $out);
         self::assertFileDoesNotExist($this->tmp . '/etc/resolver/test');
