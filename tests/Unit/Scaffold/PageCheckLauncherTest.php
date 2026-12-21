@@ -48,55 +48,65 @@ final class PageCheckLauncherTest extends TestCase
     }
 
     // verify:accept-test-change installer#160 review: the launcher asks the e2e-runner for its URLs instead of mirroring compose's rules, so the test of that mirror is replaced by one running the asking block
-    /** @return iterable<string, array{string, list<string>}> */
+    // verify:accept-test-change installer#160 review round 2: the app lists first and the runner is asked only when it names pages, so each case now also pins the probe's compose context and overlays
+    /** @return iterable<string, array{string, string, list<string>}> */
     public static function runnerAnswers(): iterable
     {
-        yield 'the runner names its URLs' => [
-            "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'",
-            ['exec', '-T', '-e', 'PLAYWRIGHT_BASE_URL=http://tenant.test:9502', '-e', 'PLAYWRIGHT_PUBLIC_URL=https://tenant.example', 'app', 'php'],
-        ];
-        yield 'the runner names an empty one' => [
-            "printf 'urls\\nhttp://localhost:9502\\n\\n'",
-            ['exec', '-T', '-e', 'PLAYWRIGHT_BASE_URL=http://localhost:9502', '-e', 'PLAYWRIGHT_PUBLIC_URL=', 'app', 'php'],
-        ];
-        yield 'the runner cannot be asked' => ['return 1', ['exec', '-T', 'app', 'php']];
-        yield 'the runner prints something else' => ["printf 'pulling image\\n'", ['exec', '-T', 'app', 'php']];
+        $list = 'list: exec|-T|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages';
+        $probe = 'compose: -f|docker-compose.test.yml|-f|overlay.yml|run|--rm|--no-deps|-T|e2e-runner|sh|-c';
+        yield 'the runner names its URLs' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
+            $list, 'context', $probe,
+            'list: exec|-T|-e|PLAYWRIGHT_BASE_URL=http://tenant.test:9502|-e|PLAYWRIGHT_PUBLIC_URL=https://tenant.example|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages',
+        ]];
+        yield 'the runner names an empty one' => ['/pricing', "printf 'urls\\nhttp://localhost:9502\\n\\n'", [
+            $list, 'context', $probe,
+            'list: exec|-T|-e|PLAYWRIGHT_BASE_URL=http://localhost:9502|-e|PLAYWRIGHT_PUBLIC_URL=|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages',
+        ]];
+        yield 'the runner cannot be asked: the app\'s list stands' => ['/pricing', 'return 1', [$list, 'context', $probe]];
+        yield 'the runner prints something else' => ['/pricing', "printf 'pulling image\\n'", [$list, 'context', $probe]];
+        yield 'no page: the runner is not started' => ['', "printf 'urls\\nx\\n\\n'", [$list]];
     }
 
     /**
-     * Reviews dev#397, installer#160 (tk-page-check-list-pages-gets-runner-base-url): the page list is
-     * asked with the URLs the e2e-runner itself has, whatever .env, the project's overlays or the
-     * caller's environment made them; when the runner cannot say, the app keeps its own.
+     * Reviews dev#397, installer#160 (tk-page-check-list-pages-gets-runner-base-url): once the app names
+     * pages, the e2e-runner is asked, in the page check's compose context and overlays, for the URLs it
+     * opens, and the list is asked again with them; with no page the runner is never started.
      *
      * @param list<string> $expected
      */
     #[DataProvider('runnerAnswers')]
-    public function test_the_page_list_is_asked_with_the_runner_s_own_urls(string $runner, array $expected): void
+    public function test_the_page_list_is_asked_with_the_runner_s_own_urls(string $pages, string $runner, array $expected): void
     {
         $bin = $this->bin();
-        self::assertSame(1, preg_match('/^        _vurls=""\n.*?^        _vpublic=.*?\n/ms', $bin, $ask), 'the runner is asked');
-        self::assertSame(1, preg_match('/^            _vpages="\$\(run_compose exec .*? < \/dev\/null 2>\/dev\/null\)" \|\| _vpages_rc=\$\?$/m', $bin, $list), 'the list call');
+        self::assertSame(1, preg_match('/^        _vurls_ok=""\n.*?^            done\n        fi\n/ms', $bin, $block), 'the list and runner block');
         self::assertSame(2, substr_count($bin, '${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php'), 'both list calls');
 
         $root = sys_get_temp_dir() . '/page-check-launcher-' . bin2hex(random_bytes(6));
         mkdir($root . '/vendor/semitexa/dev/resources/page-check', 0700, true);
         touch($root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts');
+        $log = $root . '/calls.log';
         $sh = implode("\n", [
-            'env_export_compose_context() { :; }',
+            'record() { _r="$1"; shift; _l=""; for a in "$@"; do _l="${_l:+$_l|}$a"; done; printf "%s: %s\n" "$_r" "$_l" >> "$LOG"; }',
+            'env_export_compose_context() { printf "context\n" >> "$LOG"; }',
             'agent_env_args() { :; }',
-            'fake_compose() { ' . $runner . '; }',
-            'run_compose() { for a in "$@"; do printf "%s\n" "$a"; done; }',
-            '_vcompose=fake_compose; _voverlays=""; _vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"',
-            $ask[0],
-            ltrim(str_replace(['_vpages="$(', ')" || _vpages_rc=$?'], ['', ''], $list[0])),
+            'fake_compose() { [ "$#" -ge 2 ] && set -- "$@"; record compose "$@"; ' . $runner . '; }',
+            'run_compose() { record list "$@"; printf "%s" "$PAGES"; }',
+            'set -- --changed',
+            '_vcompose=fake_compose; _voverlays="-f docker-compose.test.yml -f overlay.yml"; _vstdin=""; _vdir="$PROJECT_ROOT"; _vpages=""; _vpages_rc=0',
+            '_vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"',
+            $block[0],
         ]);
-        $out = (string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin PROJECT_ROOT=%s sh -c %s 2>&1', escapeshellarg($root), escapeshellarg($sh)));
-        unlink($root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts');
+        shell_exec(sprintf('env -i PATH=/usr/bin:/bin PROJECT_ROOT=%s LOG=%s PAGES=%s sh -c %s 2>&1', escapeshellarg($root), escapeshellarg($log), escapeshellarg($pages), escapeshellarg($sh)));
+        $calls = is_file($log) ? array_values(array_filter(explode("\n", (string) file_get_contents($log)))) : [];
+        $calls = array_map(static fn (string $c): string => (string) preg_replace('/\|sh\|-c\|.*$/', '|sh|-c', $c), $calls);
+        foreach ([$log, $root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts'] as $file) {
+            @unlink($file);
+        }
         foreach (['/vendor/semitexa/dev/resources/page-check', '/vendor/semitexa/dev/resources', '/vendor/semitexa/dev', '/vendor/semitexa', '/vendor', ''] as $dir) {
             rmdir($root . $dir);
         }
 
-        self::assertSame($expected, array_slice(explode("\n", $out), 0, count($expected)), $out);
+        self::assertSame($expected, $calls);
     }
 
     /** REGRESSION (reviews update#77, installer#73): a proxy note or a blank line on stdout read as one more path. */
