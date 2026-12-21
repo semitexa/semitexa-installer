@@ -6383,6 +6383,7 @@ cmd_ai_verify() {
         # the runner opens (reviews dev#397, installer#160). No page, no runner; no answer, the
         # app's own list stands.
         _vurls_ok=""
+        _vfirst_pages=""
         if [ ! -f "$PROJECT_ROOT/$_vpcfg" ]; then
             printf '%s\n' "this semitexa/dev has no page check ($_vpcfg is missing)" > "$_vdir/pages.txt"
         else
@@ -6398,6 +6399,7 @@ cmd_ai_verify() {
                     ) 2>/dev/null < /dev/null )" || _vurls=""
                     [ "$(printf '%s\n' "$_vurls" | sed -n 1p)" = "urls" ] || break
                     _vurls_ok=1
+                    _vfirst_pages="$_vpages"
                     _vbase="$(printf '%s\n' "$_vurls" | sed -n 2p)"
                     _vpublic="$(printf '%s\n' "$_vurls" | sed -n 3p)"
                 fi
@@ -6408,6 +6410,11 @@ cmd_ai_verify() {
                     _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
                 fi
             done
+            # The app's own list stands when asking again with the runner's URLs fails (review, installer#160).
+            if [ -n "$_vfirst_pages" ] && [ "$_vpages_rc" -ne 0 ]; then
+                _vpages="$_vfirst_pages"
+                _vpages_rc=0
+            fi
         fi
         if [ "$_vpages_rc" -ne 0 ]; then
             printf '%s\n' "asking the app which pages to open failed (ai:verify --list-pages exited $_vpages_rc)" > "$_vdir/pages.txt"
