@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Installer\Tests\Unit\Scaffold;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -44,6 +45,34 @@ final class PageCheckLauncherTest extends TestCase
         self::assertStringContainsString('ls "$_vdir/pages/"*.json', $bin, 'a page filed, not a directory made');
         self::assertStringContainsString('ai:verify --list-pages named no page', $bin);
         self::assertStringContainsString('this semitexa/dev has no page check', $bin, 'an older semitexa/dev says so');
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function baseUrls(): iterable
+    {
+        yield '.env names it' => ["PLAYWRIGHT_BASE_URL=http://127.0.0.1:9502\n", 'http://shell:1', 'http://127.0.0.1:9502'];
+        yield 'only the shell names it' => ["APP_ENV=dev\n", 'http://127.0.0.1:9600', 'http://127.0.0.1:9600'];
+        yield 'nobody names it' => ["APP_ENV=dev\n", '', 'http://localhost:9502'];
+        yield 'the port .env names' => ["SWOOLE_PORT=9611\n", '', 'http://localhost:9611'];
+    }
+
+    /**
+     * Review dev#397 (tk-page-check-list-pages-gets-runner-base-url): the app lists the pages for the
+     * host the e2e-runner opens, so --list-pages is handed the runner's effective base URL.
+     */
+    #[DataProvider('baseUrls')]
+    public function test_the_page_list_is_asked_for_the_runner_s_base_url(string $env, string $shell, string $expected): void
+    {
+        $bin = $this->bin();
+        self::assertSame(1, preg_match('/^env_val\(\) \{\n.*?^\}$/ms', $bin, $val));
+        self::assertSame(1, preg_match('/^e2e_runner_base_url\(\) \{\n.*?^\}$/ms', $bin, $url));
+        self::assertSame(2, substr_count($bin, '-e "PLAYWRIGHT_BASE_URL=$(e2e_runner_base_url)" app php vendor/bin/semitexa ai:verify "$@" --list-pages'), 'both --list-pages calls');
+
+        $sh = 'env_merged_lines(){ printf "%s" "$ENVFILE"; }' . "\n" . $val[0] . "\n" . $url[0] . "\nprintf '[%s]' \"\$(e2e_runner_base_url)\"";
+        $vars = sprintf('ENVFILE=%s', escapeshellarg($env)) . ($shell === '' ? '' : ' PLAYWRIGHT_BASE_URL=' . escapeshellarg($shell));
+        $out = (string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin %s sh -c %s 2>&1', $vars, escapeshellarg($sh)));
+
+        self::assertSame("[{$expected}]", $out);
     }
 
     /** REGRESSION (reviews update#77, installer#73): a proxy note or a blank line on stdout read as one more path. */
