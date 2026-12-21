@@ -6410,10 +6410,15 @@ cmd_ai_verify() {
                     _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
                 fi
             done
-            # The app's own list stands when asking again with the runner's URLs fails (review, installer#160).
+            # The app's own list stands when asking again with the runner's URLs fails, and so do the
+            # URLs it was planned for: the browser then reads its own settings, as when the probe
+            # gave no answer (review, installer#160).
             if [ -n "$_vfirst_pages" ] && [ "$_vpages_rc" -ne 0 ]; then
                 _vpages="$_vfirst_pages"
                 _vpages_rc=0
+                _vurls_ok=""
+                _vbase=""
+                _vpublic=""
             fi
         fi
         if [ "$_vpages_rc" -ne 0 ]; then

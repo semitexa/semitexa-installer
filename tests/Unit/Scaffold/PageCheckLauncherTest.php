@@ -56,19 +56,19 @@ final class PageCheckLauncherTest extends TestCase
         $probe = 'compose: -f|docker-compose.test.yml|-f|overlay.yml|run|--rm|--no-deps|-T|e2e-runner|sh|-c';
         $second = 'list: exec|-T|-e|PLAYWRIGHT_BASE_URL=http://tenant.test:9502|-e|PLAYWRIGHT_PUBLIC_URL=https://tenant.example|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages';
         yield 'the runner names its URLs' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
-            $list, 'context', $probe, $second, 'pages: /pricing (runner) 0',
+            $list, 'context', $probe, $second, 'pages: /pricing (runner) 0 urls:http://tenant.test:9502 https://tenant.example',
         ]];
         yield 'asking again fails: the app\'s list stands' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
-            $list, 'context', $probe, $second, 'pages: /pricing 0',
+            $list, 'context', $probe, $second, 'pages: /pricing 0 urls:',
         ], 'fail-second'];
         yield 'the runner names an empty one' => ['/pricing', "printf 'urls\\nhttp://localhost:9502\\n\\n'", [
             $list, 'context', $probe,
             'list: exec|-T|-e|PLAYWRIGHT_BASE_URL=http://localhost:9502|-e|PLAYWRIGHT_PUBLIC_URL=|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages',
-            'pages: /pricing (runner) 0',
+            'pages: /pricing (runner) 0 urls:http://localhost:9502 ',
         ]];
-        yield 'the runner cannot be asked: the app\'s list stands' => ['/pricing', 'return 1', [$list, 'context', $probe, 'pages: /pricing 0']];
-        yield 'the runner prints something else' => ['/pricing', "printf 'pulling image\\n'", [$list, 'context', $probe, 'pages: /pricing 0']];
-        yield 'no page: the runner is not started' => ['', "printf 'urls\\nx\\n\\n'", [$list, 'pages:  0']];
+        yield 'the runner cannot be asked: the app\'s list stands' => ['/pricing', 'return 1', [$list, 'context', $probe, 'pages: /pricing 0 urls:']];
+        yield 'the runner prints something else' => ['/pricing', "printf 'pulling image\\n'", [$list, 'context', $probe, 'pages: /pricing 0 urls:']];
+        yield 'no page: the runner is not started' => ['', "printf 'urls\\nx\\n\\n'", [$list, 'pages:  0 urls:']];
     }
 
     /**
@@ -101,7 +101,8 @@ final class PageCheckLauncherTest extends TestCase
             '_vcompose=fake_compose; _voverlays="-f docker-compose.test.yml -f overlay.yml"; _vstdin=""; _vdir="$PROJECT_ROOT"; _vpages=""; _vpages_rc=0',
             '_vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"',
             $block[0],
-            'printf "pages: %s %s\n" "$_vpages" "$_vpages_rc" >> "$LOG"',
+            // verify:accept-test-change each case now also pins whether the runner's URLs go to the browser (review, installer#160)
+            'printf "pages: %s %s urls:%s\n" "$_vpages" "$_vpages_rc" "${_vurls_ok:+$_vbase $_vpublic}" >> "$LOG"',
         ]);
         shell_exec(sprintf('env -i PATH=/usr/bin:/bin PROJECT_ROOT=%s LOG=%s PAGES=%s MODE=%s sh -c %s 2>&1', escapeshellarg($root), escapeshellarg($log), escapeshellarg($pages), escapeshellarg($mode), escapeshellarg($sh)));
         $calls = is_file($log) ? array_values(array_filter(explode("\n", (string) file_get_contents($log)))) : [];
