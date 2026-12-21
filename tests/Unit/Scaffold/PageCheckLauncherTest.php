@@ -54,6 +54,9 @@ final class PageCheckLauncherTest extends TestCase
         yield 'only the shell names it' => ["APP_ENV=dev\n", 'http://127.0.0.1:9600', 'http://127.0.0.1:9600'];
         yield 'nobody names it' => ["APP_ENV=dev\n", '', 'http://localhost:9502'];
         yield 'the port .env names' => ["SWOOLE_PORT=9611\n", '', 'http://localhost:9611'];
+        // Review installer#160: compose takes .env's empty line over the caller's value, then its default.
+        yield '.env empties it over the shell' => ["PLAYWRIGHT_BASE_URL=\n", 'http://tenant.test:9502', 'http://localhost:9502'];
+        yield '.env empties the port over the shell' => ["SWOOLE_PORT=\n", 'port:9611', 'http://localhost:9502'];
     }
 
     /**
@@ -66,10 +69,15 @@ final class PageCheckLauncherTest extends TestCase
         $bin = $this->bin();
         self::assertSame(1, preg_match('/^env_val\(\) \{\n.*?^\}$/ms', $bin, $val));
         self::assertSame(1, preg_match('/^e2e_runner_base_url\(\) \{\n.*?^\}$/ms', $bin, $url));
+        self::assertSame(1, preg_match('/^e2e_runner_env\(\) \{\n.*?^\}$/ms', $bin, $runnerEnv));
         self::assertSame(2, substr_count($bin, '-e "PLAYWRIGHT_BASE_URL=$(e2e_runner_base_url)" app php vendor/bin/semitexa ai:verify "$@" --list-pages'), 'both --list-pages calls');
 
-        $sh = 'env_merged_lines(){ printf "%s" "$ENVFILE"; }' . "\n" . $val[0] . "\n" . $url[0] . "\nprintf '[%s]' \"\$(e2e_runner_base_url)\"";
-        $vars = sprintf('ENVFILE=%s', escapeshellarg($env)) . ($shell === '' ? '' : ' PLAYWRIGHT_BASE_URL=' . escapeshellarg($shell));
+        $sh = 'env_merged_lines(){ printf "%s" "$ENVFILE"; }' . "\n" . $val[0] . "\n" . $runnerEnv[0] . "\n" . $url[0] . "\nprintf '[%s]' \"\$(e2e_runner_base_url)\"";
+        $vars = sprintf('ENVFILE=%s', escapeshellarg($env)) . match (true) {
+            $shell === '' => '',
+            str_starts_with($shell, 'port:') => ' SWOOLE_PORT=' . escapeshellarg(substr($shell, 5)),
+            default => ' PLAYWRIGHT_BASE_URL=' . escapeshellarg($shell),
+        };
         $out = (string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin %s sh -c %s 2>&1', $vars, escapeshellarg($sh)));
 
         self::assertSame("[{$expected}]", $out);

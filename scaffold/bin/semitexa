@@ -153,9 +153,19 @@ env_val() {
 # check's list is asked of the app, whose container reads .env only, so it is handed the
 # same value: the planner picks the tenant on that host (review dev#397).
 e2e_runner_base_url() {
-    _rb_port="$(env_val SWOOLE_PORT "${SWOOLE_PORT:-}")"
-    _rb_url="$(env_val PLAYWRIGHT_BASE_URL "${PLAYWRIGHT_BASE_URL:-}")"
+    _rb_port="$(e2e_runner_env SWOOLE_PORT)"
+    _rb_url="$(e2e_runner_env PLAYWRIGHT_BASE_URL)"
     printf '%s' "${_rb_url:-http://localhost:${_rb_port:-9502}}"
+}
+
+# What compose sees for KEY: env_export_compose_context exports every line .env has, an empty
+# one too, over the caller's value; only a key .env lacks is the caller's (review installer#160).
+e2e_runner_env() {
+    if env_merged_lines 2>/dev/null | grep -qE "^[[:space:]]*$1[[:space:]]*="; then
+        env_val "$1" ""
+    else
+        eval "printf '%s' \"\${$1:-}\""
+    fi
 }
 
 # Rootless Docker (or Podman) maps the container's root to the host user, so
