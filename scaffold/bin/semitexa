@@ -148,26 +148,6 @@ env_val() {
     printf '%s' "$_default"
 }
 
-# The base URL the e2e-runner opens: docker-compose.test.yml sets PLAYWRIGHT_BASE_URL from
-# what .env says, then the caller's environment, then localhost on SWOOLE_PORT. The page
-# check's list is asked of the app, whose container reads .env only, so it is handed the
-# same value: the planner picks the tenant on that host (review dev#397).
-e2e_runner_base_url() {
-    _rb_port="$(e2e_runner_env SWOOLE_PORT)"
-    _rb_url="$(e2e_runner_env PLAYWRIGHT_BASE_URL)"
-    printf '%s' "${_rb_url:-http://localhost:${_rb_port:-9502}}"
-}
-
-# What compose sees for KEY: env_export_compose_context exports every line .env has, an empty
-# one too, over the caller's value; only a key .env lacks is the caller's (review installer#160).
-e2e_runner_env() {
-    if env_merged_lines 2>/dev/null | grep -qE "^[[:space:]]*$1[[:space:]]*="; then
-        env_val "$1" ""
-    else
-        eval "printf '%s' \"\${$1:-}\""
-    fi
-}
-
 # Rootless Docker (or Podman) maps the container's root to the host user, so
 # there the right service user is 0:0: any other uid lands on a subordinate id
 # the developer cannot read. Asked once per process.
@@ -6396,12 +6376,30 @@ cmd_ai_verify() {
         _vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"
         _vpages=""
         _vpages_rc=0
+        # The URLs the e2e-runner opens, read from the runner itself: compose's .env, the project's
+        # overlays and the caller's environment decide them, while the app container reads .env
+        # only. The page list is asked with the same values, so the planner picks the tenant on
+        # the host the runner opens (reviews dev#397, installer#160). Not read: the app keeps its own.
+        _vurls=""
+        if [ -f "$PROJECT_ROOT/$_vpcfg" ]; then
+            # shellcheck disable=SC2016
+            _vurls="$( (
+                env_export_compose_context
+                # shellcheck disable=SC2086
+                $_vcompose $_voverlays run --rm --no-deps -T e2e-runner \
+                    sh -c 'printf "urls\n%s\n%s\n" "${PLAYWRIGHT_BASE_URL:-}" "${PLAYWRIGHT_PUBLIC_URL:-}"'
+            ) 2>/dev/null < /dev/null )" || _vurls=""
+        fi
+        _vurls_ok=""
+        [ "$(printf '%s\n' "$_vurls" | sed -n 1p)" = "urls" ] && _vurls_ok=1
+        _vbase="$(printf '%s\n' "$_vurls" | sed -n 2p)"
+        _vpublic="$(printf '%s\n' "$_vurls" | sed -n 3p)"
         if [ ! -f "$PROJECT_ROOT/$_vpcfg" ]; then
             printf '%s\n' "this semitexa/dev has no page check ($_vpcfg is missing)" > "$_vdir/pages.txt"
         elif [ -n "$_vstdin" ]; then
-            _vpages="$(run_compose exec -T $(agent_env_args) -e "PLAYWRIGHT_BASE_URL=$(e2e_runner_base_url)" app php vendor/bin/semitexa ai:verify "$@" --list-pages < "$_vstdin" 2>/dev/null)" || _vpages_rc=$?
+            _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < "$_vstdin" 2>/dev/null)" || _vpages_rc=$?
         else
-            _vpages="$(run_compose exec -T $(agent_env_args) -e "PLAYWRIGHT_BASE_URL=$(e2e_runner_base_url)" app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
+            _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
         fi
         if [ "$_vpages_rc" -ne 0 ]; then
             printf '%s\n' "asking the app which pages to open failed (ai:verify --list-pages exited $_vpages_rc)" > "$_vdir/pages.txt"

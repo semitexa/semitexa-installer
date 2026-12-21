@@ -47,40 +47,56 @@ final class PageCheckLauncherTest extends TestCase
         self::assertStringContainsString('this semitexa/dev has no page check', $bin, 'an older semitexa/dev says so');
     }
 
-    /** @return iterable<string, array{string, string, string}> */
-    public static function baseUrls(): iterable
+    // verify:accept-test-change installer#160 review: the launcher asks the e2e-runner for its URLs instead of mirroring compose's rules, so the test of that mirror is replaced by one running the asking block
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function runnerAnswers(): iterable
     {
-        yield '.env names it' => ["PLAYWRIGHT_BASE_URL=http://127.0.0.1:9502\n", 'http://shell:1', 'http://127.0.0.1:9502'];
-        yield 'only the shell names it' => ["APP_ENV=dev\n", 'http://127.0.0.1:9600', 'http://127.0.0.1:9600'];
-        yield 'nobody names it' => ["APP_ENV=dev\n", '', 'http://localhost:9502'];
-        yield 'the port .env names' => ["SWOOLE_PORT=9611\n", '', 'http://localhost:9611'];
-        // Review installer#160: compose takes .env's empty line over the caller's value, then its default.
-        yield '.env empties it over the shell' => ["PLAYWRIGHT_BASE_URL=\n", 'http://tenant.test:9502', 'http://localhost:9502'];
-        yield '.env empties the port over the shell' => ["SWOOLE_PORT=\n", 'port:9611', 'http://localhost:9502'];
+        yield 'the runner names its URLs' => [
+            "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'",
+            ['exec', '-T', '-e', 'PLAYWRIGHT_BASE_URL=http://tenant.test:9502', '-e', 'PLAYWRIGHT_PUBLIC_URL=https://tenant.example', 'app', 'php'],
+        ];
+        yield 'the runner names an empty one' => [
+            "printf 'urls\\nhttp://localhost:9502\\n\\n'",
+            ['exec', '-T', '-e', 'PLAYWRIGHT_BASE_URL=http://localhost:9502', '-e', 'PLAYWRIGHT_PUBLIC_URL=', 'app', 'php'],
+        ];
+        yield 'the runner cannot be asked' => ['return 1', ['exec', '-T', 'app', 'php']];
+        yield 'the runner prints something else' => ["printf 'pulling image\\n'", ['exec', '-T', 'app', 'php']];
     }
 
     /**
-     * Review dev#397 (tk-page-check-list-pages-gets-runner-base-url): the app lists the pages for the
-     * host the e2e-runner opens, so --list-pages is handed the runner's effective base URL.
+     * Reviews dev#397, installer#160 (tk-page-check-list-pages-gets-runner-base-url): the page list is
+     * asked with the URLs the e2e-runner itself has, whatever .env, the project's overlays or the
+     * caller's environment made them; when the runner cannot say, the app keeps its own.
+     *
+     * @param list<string> $expected
      */
-    #[DataProvider('baseUrls')]
-    public function test_the_page_list_is_asked_for_the_runner_s_base_url(string $env, string $shell, string $expected): void
+    #[DataProvider('runnerAnswers')]
+    public function test_the_page_list_is_asked_with_the_runner_s_own_urls(string $runner, array $expected): void
     {
         $bin = $this->bin();
-        self::assertSame(1, preg_match('/^env_val\(\) \{\n.*?^\}$/ms', $bin, $val));
-        self::assertSame(1, preg_match('/^e2e_runner_base_url\(\) \{\n.*?^\}$/ms', $bin, $url));
-        self::assertSame(1, preg_match('/^e2e_runner_env\(\) \{\n.*?^\}$/ms', $bin, $runnerEnv));
-        self::assertSame(2, substr_count($bin, '-e "PLAYWRIGHT_BASE_URL=$(e2e_runner_base_url)" app php vendor/bin/semitexa ai:verify "$@" --list-pages'), 'both --list-pages calls');
+        self::assertSame(1, preg_match('/^        _vurls=""\n.*?^        _vpublic=.*?\n/ms', $bin, $ask), 'the runner is asked');
+        self::assertSame(1, preg_match('/^            _vpages="\$\(run_compose exec .*? < \/dev\/null 2>\/dev\/null\)" \|\| _vpages_rc=\$\?$/m', $bin, $list), 'the list call');
+        self::assertSame(2, substr_count($bin, '${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php'), 'both list calls');
 
-        $sh = 'env_merged_lines(){ printf "%s" "$ENVFILE"; }' . "\n" . $val[0] . "\n" . $runnerEnv[0] . "\n" . $url[0] . "\nprintf '[%s]' \"\$(e2e_runner_base_url)\"";
-        $vars = sprintf('ENVFILE=%s', escapeshellarg($env)) . match (true) {
-            $shell === '' => '',
-            str_starts_with($shell, 'port:') => ' SWOOLE_PORT=' . escapeshellarg(substr($shell, 5)),
-            default => ' PLAYWRIGHT_BASE_URL=' . escapeshellarg($shell),
-        };
-        $out = (string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin %s sh -c %s 2>&1', $vars, escapeshellarg($sh)));
+        $root = sys_get_temp_dir() . '/page-check-launcher-' . bin2hex(random_bytes(6));
+        mkdir($root . '/vendor/semitexa/dev/resources/page-check', 0700, true);
+        touch($root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts');
+        $sh = implode("\n", [
+            'env_export_compose_context() { :; }',
+            'agent_env_args() { :; }',
+            'fake_compose() { ' . $runner . '; }',
+            'run_compose() { for a in "$@"; do printf "%s\n" "$a"; done; }',
+            '_vcompose=fake_compose; _voverlays=""; _vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"',
+            $ask[0],
+            ltrim(str_replace(['_vpages="$(', ')" || _vpages_rc=$?'], ['', ''], $list[0])),
+        ]);
+        $out = (string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin PROJECT_ROOT=%s sh -c %s 2>&1', escapeshellarg($root), escapeshellarg($sh)));
+        unlink($root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts');
+        foreach (['/vendor/semitexa/dev/resources/page-check', '/vendor/semitexa/dev/resources', '/vendor/semitexa/dev', '/vendor/semitexa', '/vendor', ''] as $dir) {
+            rmdir($root . $dir);
+        }
 
-        self::assertSame("[{$expected}]", $out);
+        self::assertSame($expected, array_slice(explode("\n", $out), 0, count($expected)), $out);
     }
 
     /** REGRESSION (reviews update#77, installer#73): a proxy note or a blank line on stdout read as one more path. */
