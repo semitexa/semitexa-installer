@@ -6376,14 +6376,45 @@ cmd_ai_verify() {
         _vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"
         _vpages=""
         _vpages_rc=0
+        # The page list is asked of the app, whose container reads .env only, while compose's .env,
+        # the project's overlays and the caller's environment decide the URLs the e2e-runner opens.
+        # So once the app names pages (the runner starts then anyway), the runner is asked for its
+        # own URLs and the list is asked again with them: the planner picks the tenant on the host
+        # the runner opens (reviews dev#397, installer#160). No page, no runner; no answer, the
+        # app's own list stands.
+        _vurls_ok=""
         if [ ! -f "$PROJECT_ROOT/$_vpcfg" ]; then
             printf '%s\n' "this semitexa/dev has no page check ($_vpcfg is missing)" > "$_vdir/pages.txt"
-        elif [ -n "$_vstdin" ]; then
-            _vpages="$(run_compose exec -T $(agent_env_args) app php vendor/bin/semitexa ai:verify "$@" --list-pages < "$_vstdin" 2>/dev/null)" || _vpages_rc=$?
         else
-            _vpages="$(run_compose exec -T $(agent_env_args) app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
+            for _vpass in app runner; do
+                if [ "$_vpass" = runner ]; then
+                    { [ "$_vpages_rc" -eq 0 ] && [ -n "$_vpages" ]; } || break
+                    # shellcheck disable=SC2016
+                    _vurls="$( (
+                        env_export_compose_context
+                        # shellcheck disable=SC2086
+                        $_vcompose $_voverlays run --rm --no-deps -T e2e-runner \
+                            sh -c 'printf "urls\n%s\n%s\n" "${PLAYWRIGHT_BASE_URL:-}" "${PLAYWRIGHT_PUBLIC_URL:-}"'
+                    ) 2>/dev/null < /dev/null )" || _vurls=""
+                    [ "$(printf '%s\n' "$_vurls" | sed -n 1p)" = "urls" ] || break
+                    _vurls_ok=1
+                    _vbase="$(printf '%s\n' "$_vurls" | sed -n 2p)"
+                    _vpublic="$(printf '%s\n' "$_vurls" | sed -n 3p)"
+                fi
+                _vpages_rc=0
+                if [ -n "$_vstdin" ]; then
+                    _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < "$_vstdin" 2>/dev/null)" || _vpages_rc=$?
+                else
+                    _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
+                fi
+            done
         fi
-        if [ "$_vpages_rc" -ne 0 ]; then
+        # When asking again with the runner's URLs fails, no page is opened: the app's first list
+        # was planned for the app's URLs, and the browser would open the runner's (review, installer#160).
+        if [ "$_vpages_rc" -ne 0 ] && [ -n "$_vurls_ok" ]; then
+            printf '%s\n' "asking the app again with the runner's URLs ($_vbase) failed (ai:verify --list-pages exited $_vpages_rc): no page was opened, rather than pages planned for another host" > "$_vdir/pages.txt"
+            _vpages=""
+        elif [ "$_vpages_rc" -ne 0 ]; then
             printf '%s\n' "asking the app which pages to open failed (ai:verify --list-pages exited $_vpages_rc)" > "$_vdir/pages.txt"
             _vpages=""
         fi
@@ -6393,7 +6424,11 @@ cmd_ai_verify() {
             (
                 env_export_compose_context
                 # shellcheck disable=SC2086
+                # The URLs the page list was planned for, not a second read of them: a setting changed
+                # between the two would open another tenant than the one planned (review, installer#160).
+                # shellcheck disable=SC2086
                 $_vcompose $_voverlays run --rm --no-deps -T \
+                    ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} \
                     -e PAGE_CHECK_PAGES="$_vpages" \
                     -e PAGE_CHECK_OUT="/var/www/html/var/run/verify-e2e/$_vrun/pages" \
                     e2e-runner npx --no-install playwright test --config="$_vpcfg"
