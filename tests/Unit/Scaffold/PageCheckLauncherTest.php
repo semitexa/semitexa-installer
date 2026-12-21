@@ -58,8 +58,10 @@ final class PageCheckLauncherTest extends TestCase
         yield 'the runner names its URLs' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
             $list, 'context', $probe, $second, 'pages: /pricing (runner) 0 urls:http://tenant.test:9502 https://tenant.example',
         ]];
-        yield 'asking again fails: the app\'s list stands' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
-            $list, 'context', $probe, $second, 'pages: /pricing 0 urls:',
+        // verify:accept-test-change asking again failing now opens no page: the first list was planned for the app's URLs, the browser would open the runner's (review, installer#160)
+        yield 'asking again fails: no page is opened, and the note says why' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
+            $list, 'context', $probe, $second, 'pages:  3 urls:http://tenant.test:9502 https://tenant.example',
+            "note: asking the app again with the runner's URLs (http://tenant.test:9502) failed (ai:verify --list-pages exited 3): no page was opened, rather than pages planned for another host",
         ], 'fail-second'];
         yield 'the runner names an empty one' => ['/pricing', "printf 'urls\\nhttp://localhost:9502\\n\\n'", [
             $list, 'context', $probe,
@@ -82,7 +84,7 @@ final class PageCheckLauncherTest extends TestCase
     public function test_the_page_list_is_asked_with_the_runner_s_own_urls(string $pages, string $runner, array $expected, string $mode = ''): void
     {
         $bin = $this->bin();
-        self::assertSame(1, preg_match('/^        _vurls_ok=""\n.*?^            done\n.*?^        fi\n/ms', $bin, $block), 'the list and runner block');
+        self::assertSame(1, preg_match('/^        _vurls_ok=""\n.*?^            done\n.*?^        fi\n.*?^        fi\n/ms', $bin, $block), 'the list and runner block, and what a failed list leaves');
         self::assertSame(2, substr_count($bin, '${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php'), 'both list calls');
         self::assertSame(1, preg_match('/run --rm --no-deps -T \\\\\n\s+\$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_BASE_URL=\$_vbase"\} \$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_PUBLIC_URL=\$_vpublic"\} \\\\\n\s+-e PAGE_CHECK_PAGES=/', $bin), 'the browser opens the URLs the list was planned for');
 
@@ -103,11 +105,12 @@ final class PageCheckLauncherTest extends TestCase
             $block[0],
             // verify:accept-test-change each case now also pins whether the runner's URLs go to the browser (review, installer#160)
             'printf "pages: %s %s urls:%s\n" "$_vpages" "$_vpages_rc" "${_vurls_ok:+$_vbase $_vpublic}" >> "$LOG"',
+            '[ -f "$_vdir/pages.txt" ] && sed "s/^/note: /" "$_vdir/pages.txt" >> "$LOG"; :',
         ]);
         shell_exec(sprintf('env -i PATH=/usr/bin:/bin PROJECT_ROOT=%s LOG=%s PAGES=%s MODE=%s sh -c %s 2>&1', escapeshellarg($root), escapeshellarg($log), escapeshellarg($pages), escapeshellarg($mode), escapeshellarg($sh)));
         $calls = is_file($log) ? array_values(array_filter(explode("\n", (string) file_get_contents($log)))) : [];
         $calls = array_map(static fn (string $c): string => (string) preg_replace('/\|sh\|-c\|.*$/', '|sh|-c', $c), $calls);
-        foreach ([$log, $root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts'] as $file) {
+        foreach ([$log, $root . '/pages.txt', $root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts'] as $file) {
             @unlink($file);
         }
         foreach (['/vendor/semitexa/dev/resources/page-check', '/vendor/semitexa/dev/resources', '/vendor/semitexa/dev', '/vendor/semitexa', '/vendor', ''] as $dir) {
