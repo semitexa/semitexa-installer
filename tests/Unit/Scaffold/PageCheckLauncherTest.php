@@ -84,6 +84,7 @@ final class PageCheckLauncherTest extends TestCase
         $bin = $this->bin();
         self::assertSame(1, preg_match('/^        _vurls_ok=""\n.*?^            done\n.*?^        fi\n/ms', $bin, $block), 'the list and runner block');
         self::assertSame(2, substr_count($bin, '${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php'), 'both list calls');
+        self::assertSame(1, preg_match('/run --rm --no-deps -T \\\\\n\s+\$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_BASE_URL=\$_vbase"\} \$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_PUBLIC_URL=\$_vpublic"\} \\\\\n\s+-e PAGE_CHECK_PAGES=/', $bin), 'the browser opens the URLs the list was planned for');
 
         $root = sys_get_temp_dir() . '/page-check-launcher-' . bin2hex(random_bytes(6));
         mkdir($root . '/vendor/semitexa/dev/resources/page-check', 0700, true);

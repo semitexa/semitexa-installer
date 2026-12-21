@@ -6426,7 +6426,11 @@ cmd_ai_verify() {
             (
                 env_export_compose_context
                 # shellcheck disable=SC2086
+                # The URLs the page list was planned for, not a second read of them: a setting changed
+                # between the two would open another tenant than the one planned (review, installer#160).
+                # shellcheck disable=SC2086
                 $_vcompose $_voverlays run --rm --no-deps -T \
+                    ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} \
                     -e PAGE_CHECK_PAGES="$_vpages" \
                     -e PAGE_CHECK_OUT="/var/www/html/var/run/verify-e2e/$_vrun/pages" \
                     e2e-runner npx --no-install playwright test --config="$_vpcfg"
