@@ -88,6 +88,8 @@ final class PageCheckLauncherTest extends TestCase
         self::assertSame(2, substr_count($bin, '${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php'), 'both list calls');
         self::assertSame(1, preg_match('/run --rm --no-deps -T \\\\\n\s+\$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_BASE_URL=\$_vbase"\} \$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_PUBLIC_URL=\$_vpublic"\} \\\\\n\s+-e PAGE_CHECK_PAGES=/', $bin), 'the browser opens the URLs the list was planned for');
 
+        self::assertSame(1, preg_match('/-e PAGE_CHECK_PAGES="\$_vpages" \\\\\n\s+-e CMS_E2E_EMAIL -e CMS_E2E_PASSWORD \\\\\n/', $bin), 'the account passes through by name, never as a value on the command line');
+
         $root = sys_get_temp_dir() . '/page-check-launcher-' . bin2hex(random_bytes(6));
         mkdir($root . '/vendor/semitexa/dev/resources/page-check', 0700, true);
         touch($root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts');
