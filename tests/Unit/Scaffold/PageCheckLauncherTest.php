@@ -88,8 +88,6 @@ final class PageCheckLauncherTest extends TestCase
         self::assertSame(2, substr_count($bin, '${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php'), 'both list calls');
         self::assertSame(1, preg_match('/run --rm --no-deps -T \\\\\n\s+\$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_BASE_URL=\$_vbase"\} \$\{_vurls_ok:\+-e\} \$\{_vurls_ok:\+"PLAYWRIGHT_PUBLIC_URL=\$_vpublic"\} \\\\\n\s+-e PAGE_CHECK_PAGES=/', $bin), 'the browser opens the URLs the list was planned for');
 
-        self::assertSame(1, preg_match('/-e PAGE_CHECK_PAGES="\$_vpages" \\\\\n\s+-e CMS_E2E_EMAIL -e CMS_E2E_PASSWORD \\\\\n/', $bin), 'the account passes through by name, never as a value on the command line');
-
         $root = sys_get_temp_dir() . '/page-check-launcher-' . bin2hex(random_bytes(6));
         mkdir($root . '/vendor/semitexa/dev/resources/page-check', 0700, true);
         touch($root . '/vendor/semitexa/dev/resources/page-check/playwright.config.ts');
@@ -120,6 +118,36 @@ final class PageCheckLauncherTest extends TestCase
         }
 
         self::assertSame($expected, $calls);
+    }
+
+    /**
+     * Review, installer#161: the export of .env gives its text as it stands, where Compose expands it, so a
+     * value of .env passed on by name replaced the right one the service had. Only the caller's own account
+     * is passed on, and never a half of it.
+     *
+     * @param array<string, string> $caller
+     */
+    #[DataProvider('accounts')]
+    public function test_only_the_caller_s_whole_account_is_passed_on(array $caller, string $expected): void
+    {
+        self::assertSame(1, preg_match('/^            \(\n                _vaccount=""\n.*?^            \) > /ms', $this->bin(), $block));
+        $sh = implode("\n", [
+            'env_export_compose_context() { export CMS_E2E_EMAIL=file@site.test CMS_E2E_PASSWORD=\'${NOT_EXPANDED}\'; }',
+            'fake_compose() { _by=""; for a in "$@"; do case "$a" in CMS_*) _by="$_by $a" ;; esac; case "$a" in *S3cret*) echo "on the command line" ;; esac; done; echo "by name:$_by"; [ -z "$_by" ] || echo "$CMS_E2E_EMAIL $CMS_E2E_PASSWORD"; }',
+            '_vcompose=fake_compose; _voverlays=""; _vurls_ok=""; _vpages=/a; _vrun=1; _vpcfg=c',
+            substr($block[0], 0, -strlen(' > ')),
+        ]);
+        $env = implode(' ', array_map(static fn (string $k, string $v): string => escapeshellarg("{$k}={$v}"), array_keys($caller), $caller));
+
+        self::assertSame($expected, trim((string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin %s sh -c %s 2>&1', $env, escapeshellarg($sh)))));
+    }
+
+    /** @return iterable<string, array{array<string, string>, string}> */
+    public static function accounts(): iterable
+    {
+        yield 'the caller gives one' => [['CMS_E2E_EMAIL' => 'me@site.test', 'CMS_E2E_PASSWORD' => 'S3cret "$x'], "by name: CMS_E2E_EMAIL CMS_E2E_PASSWORD\nme@site.test S3cret \"\$x"];
+        yield 'only .env has one' => [[], 'by name:'];
+        yield 'half of one' => [['CMS_E2E_EMAIL' => 'me@site.test'], 'by name:'];
     }
 
     /** REGRESSION (reviews update#77, installer#73): a proxy note or a blank line on stdout read as one more path. */
