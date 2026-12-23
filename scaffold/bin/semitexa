@@ -6422,7 +6422,16 @@ cmd_ai_verify() {
             info "Opening the changed pages in light and dark on the host" >&2
             _vpages_run=0
             (
+                _vaccount=""
+                [ -z "${CMS_E2E_EMAIL:-}" ] || [ -z "${CMS_E2E_PASSWORD:-}" ] || _vaccount=1
+                _vemail="${CMS_E2E_EMAIL:-}"
+                _vpassword="${CMS_E2E_PASSWORD:-}"
                 env_export_compose_context
+                # The caller's own account, whole, wins over .env's; without one the service's env_file
+                # gives .env's as Compose reads it, which the export above does not (review, installer#161).
+                if [ -n "$_vaccount" ]; then
+                    export CMS_E2E_EMAIL="$_vemail" CMS_E2E_PASSWORD="$_vpassword"
+                fi
                 # shellcheck disable=SC2086
                 # The URLs the page list was planned for, not a second read of them: a setting changed
                 # between the two would open another tenant than the one planned (review, installer#160).
@@ -6430,9 +6439,11 @@ cmd_ai_verify() {
                 $_vcompose $_voverlays run --rm --no-deps -T \
                     ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} \
                     -e PAGE_CHECK_PAGES="$_vpages" \
+                    ${_vaccount:+-e CMS_E2E_EMAIL -e CMS_E2E_PASSWORD} \
                     -e PAGE_CHECK_OUT="/var/www/html/var/run/verify-e2e/$_vrun/pages" \
                     e2e-runner npx --no-install playwright test --config="$_vpcfg"
             ) > "$_vdir/pages.log" 2>&1 < /dev/null || _vpages_run=$?
+            # CMS_E2E_*: named without a value, so no password is on a command line.
             # A page's finding exits non-zero too: what counts is whether any page was filed.
             # The spec makes pages/ before it opens anything, so the directory proves nothing.
             if ! ls "$_vdir/pages/"*.json >/dev/null 2>&1; then
