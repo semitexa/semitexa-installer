@@ -5665,6 +5665,8 @@ agent_env_args() {
             *) printf ' -e %s=%s' "$_agent_var" "$_agent_val" ;;
         esac
     done
+    # That the page check has an account, never the account: with one, ai:verify opens protected pages too.
+    [ -z "${CMS_E2E_EMAIL:-}" ] || [ -z "${CMS_E2E_PASSWORD:-}" ] || printf ' -e SEMITEXA_VERIFY_ACCOUNT=1'
 }
 
 # An agent that never ran `ai:agent join`, or whose `export` did not survive
