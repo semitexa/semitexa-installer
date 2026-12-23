@@ -142,6 +142,23 @@ final class PageCheckLauncherTest extends TestCase
         self::assertSame($expected, trim((string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin %s sh -c %s 2>&1', $env, escapeshellarg($sh)))));
     }
 
+    /**
+     * The app plans the pages and has to know that a protected one can be opened: it is told there is an
+     * account, never which one (tk-verify-opens-pages-that-answer-401).
+     *
+     * @param array<string, string> $caller
+     */
+    #[DataProvider('accounts')]
+    public function test_the_app_is_told_of_the_caller_s_whole_account_and_not_the_account(array $caller, string $byName): void
+    {
+        self::assertSame(1, preg_match('/^agent_env_args\(\) \{\n.*?^\}\n/ms', $this->bin(), $function));
+        $env = implode(' ', array_map(static fn (string $k, string $v): string => escapeshellarg("{$k}={$v}"), array_keys($caller), $caller));
+
+        $told = trim((string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin SEMITEXA_AI_TRACE_ID=t-1 %s sh -c %s 2>&1', $env, escapeshellarg($function[0] . 'agent_env_args'))));
+
+        self::assertSame('-e SEMITEXA_AI_TRACE_ID=t-1' . ($byName === 'by name:' ? '' : ' -e SEMITEXA_VERIFY_ACCOUNT=1'), $told);
+    }
+
     /** @return iterable<string, array{array<string, string>, string}> */
     public static function accounts(): iterable
     {
