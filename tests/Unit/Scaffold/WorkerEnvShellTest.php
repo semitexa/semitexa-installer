@@ -23,7 +23,7 @@ final class WorkerEnvShellTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->root = sys_get_temp_dir() . '/semitexa-worker-env-' . uniqid();
+        $this->root = sys_get_temp_dir() . '/semitexa-worker-env-' . bin2hex(random_bytes(6));
         mkdir($this->root, 0o755, true);
         touch($this->root . '/docker-compose.worker.yml');
         touch($this->root . '/docker-compose.mysql.yml');

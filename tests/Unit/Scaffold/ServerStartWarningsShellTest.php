@@ -38,7 +38,7 @@ final class ServerStartWarningsShellTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->root = sys_get_temp_dir() . '/semitexa-start-warnings-' . uniqid();
+        $this->root = sys_get_temp_dir() . '/semitexa-start-warnings-' . bin2hex(random_bytes(6));
         mkdir($this->root, 0o755, true);
     }
 

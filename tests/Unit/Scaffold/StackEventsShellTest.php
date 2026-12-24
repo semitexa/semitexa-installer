@@ -21,7 +21,7 @@ final class StackEventsShellTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->root = sys_get_temp_dir() . '/semitexa-stack-events-' . uniqid();
+        $this->root = sys_get_temp_dir() . '/semitexa-stack-events-' . bin2hex(random_bytes(6));
         mkdir($this->root . '/var/ai-work/agents', 0o755, true);
         mkdir($this->root . '/shared', 0o755, true);
     }
@@ -73,7 +73,7 @@ final class StackEventsShellTest extends TestCase
         // Word-splitting find's output turned each session file into two names
         // that do not exist, and the live agent got no warning.
         exec('rm -rf ' . escapeshellarg($this->root));
-        $this->root = sys_get_temp_dir() . '/semitexa stack ' . uniqid();
+        $this->root = sys_get_temp_dir() . '/semitexa stack ' . bin2hex(random_bytes(6));
         mkdir($this->root . '/var/ai-work/agents', 0o755, true);
         $this->agent('codex-live01', 'writing the SSR demo article', null);
 
