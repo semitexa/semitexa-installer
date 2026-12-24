@@ -24,7 +24,7 @@ final class HostUserOwnershipShellTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->root = sys_get_temp_dir() . '/semitexa-host-user-' . uniqid();
+        $this->root = sys_get_temp_dir() . '/semitexa-host-user-' . bin2hex(random_bytes(6));
         mkdir($this->root, 0o755, true);
     }
 

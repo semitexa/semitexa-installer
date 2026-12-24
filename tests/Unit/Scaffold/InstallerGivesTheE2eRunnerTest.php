@@ -143,7 +143,7 @@ final class InstallerGivesTheE2eRunnerTest extends TestCase
         self::assertMatchesRegularExpression('#^var/test-results/$#m', (string) file_get_contents($root . '/.gitignore'));
 
         // Run as the shell runs it: the dirs it hands Playwright as filters must hold the module's spec.
-        $project = sys_get_temp_dir() . '/semitexa-e2e-discovery-' . uniqid();
+        $project = sys_get_temp_dir() . '/semitexa-e2e-discovery-' . bin2hex(random_bytes(6));
         mkdir($project . '/src/modules/Probe/tests/E2E', 0o755, true);
         touch($project . '/src/modules/Probe/tests/E2E/probe.spec.ts');
         mkdir($project . '/src/modules/Empty/tests/E2E', 0o755, true);

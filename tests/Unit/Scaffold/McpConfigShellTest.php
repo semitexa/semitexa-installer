@@ -122,7 +122,7 @@ final class McpConfigShellTest extends TestCase
      */
     private function mcp(bool $hasCompose, array $env = ['SEMITEXA_MCP_RELAYED' => '1', 'SEMITEXA_MCP_DIRECT' => '1'], ?string $relay = null): array
     {
-        $this->root = sys_get_temp_dir() . '/semitexa-mcp-' . uniqid();
+        $this->root = sys_get_temp_dir() . '/semitexa-mcp-' . bin2hex(random_bytes(6));
         mkdir($this->root . '/vendor/bin', 0o755, true);
         mkdir($this->root . '/bin');
         touch($this->root . '/vendor/bin/semitexa');

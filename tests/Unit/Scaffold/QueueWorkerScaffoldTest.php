@@ -375,7 +375,7 @@ final class QueueWorkerScaffoldTest extends TestCase
     /** @param list<string> $files A throwaway project root holding these (empty) compose files. */
     private function project(array $files): void
     {
-        $this->tmp = sys_get_temp_dir() . '/semitexa-queue-worker-' . uniqid();
+        $this->tmp = sys_get_temp_dir() . '/semitexa-queue-worker-' . bin2hex(random_bytes(6));
         mkdir($this->tmp);
         foreach ($files as $file) {
             touch($this->tmp . '/' . $file);
