@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-24T04:11:28+00:00",
+    "generated_at": "2026-12-24T04:14:01+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -19,8 +19,10 @@
         },
         {
             "path": ".env.default",
-            "current_sha256": "2e0e41ee545777b3f93a9527748ce49ccf3e546e6326bdeba1fd1a9d53a69ef3",
+            "current_sha256": "8db6c9cd00c2ffe7229c7760449e2ddaccaea6e6d46d8d8354ef206ba1207765",
             "previous_sha256": [
+                "9e3b8bcb6de03a41f4cead1342fa68a6c8cf8a391fc237ffadc45dcd8fa2a1cc",
+                "2e0e41ee545777b3f93a9527748ce49ccf3e546e6326bdeba1fd1a9d53a69ef3",
                 "fa817400da827748180731772f562413c11f14be9749aba023597c14267ad13f",
                 "7fdadaab12ccfc8958c67bffbdbc9512f987d99383c47ee46f46d57f9ca1975e",
                 "5d17acd13df36fc7ebc459df12a494162e0600b73a989ace153a2ba883d30c31",
