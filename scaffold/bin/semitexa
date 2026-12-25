@@ -4620,8 +4620,12 @@ ensure_test_database() {
     if ! (
         env_export_compose_context
         # No --wait: Compose v1 has no such flag, and on a fresh volume the
-        # healthcheck can pass on the init server before MySQL restarts. The
-        # SQL is idempotent, so it is retried until the final server takes it.
+        # healthcheck can pass on the init server before MySQL restarts. That
+        # one takes the SQL too, by the socket, and the schema sync below then
+        # finds no server for seconds, or never: the image's own CREATE USER
+        # comes after this one, fails, and ends the container. So the SQL waits
+        # for a server that takes the network: the init server says of itself
+        # that it does not.
         # shellcheck disable=SC2086
         $1 $2 up -d mysql >/dev/null 2>&1 || exit 1
         _etd_try=1
@@ -4632,6 +4636,7 @@ ensure_test_database() {
             # can break the SQL. An account that exists keeps its password.
             # shellcheck disable=SC2086
             $1 $2 exec -T mysql sh -s "$3" "$_etd_user" >/dev/null 2>&1 <<'ETD_SQL' && exit 0
+[ "$(mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -Nse 'SELECT @@skip_networking')" = 0 ] || exit 1
 _create=''
 _hex="$(printf '%s' "${MYSQL_PASSWORD:-}" | od -An -tx1 | tr -d ' \n')"
 [ -z "$_hex" ] || _create="SET @etd = CONCAT('CREATE USER IF NOT EXISTS ''$2''@''%'' IDENTIFIED BY ', QUOTE(CONVERT(UNHEX('$_hex') USING utf8mb4))); PREPARE etd FROM @etd; EXECUTE etd; DEALLOCATE PREPARE etd;"
