@@ -31,15 +31,15 @@ final class TheTestDatabaseIsMadeByTheServerThatStaysTest extends TestCase
                 while [ "$1" != mysql ]; do shift; done
                 shift; exec "$@"
                 SH,
-            // Both servers answer on the socket; on the network only the one that stays, once it is there.
-            'mysqladmin' => <<<'SH'
-                case " $* " in *' -h 127.0.0.1 '*) ;; *) echo 'ping by the socket' >> calls; exit 0 ;; esac
-                [ "$(grep -c refused calls)" -lt "$REFUSED" ] && { echo refused >> calls; exit 1; }
-                echo answered >> calls
-                SH,
+            // First the server that prepares the volume, then none, then the one that stays; both answer on
+            // the socket, and take whatever comes.
             'mysql' => <<<'SH'
                 for sql in "$@"; do :; done
-                echo "${sql%%;*}" >> calls
+                asked=$(grep -c '^asked' calls)
+                if [ "$sql" != 'SELECT @@skip_networking' ]; then echo "${sql%%;*}" >> calls; exit 0; fi
+                [ "$asked" -lt "$PREPARING" ] && { echo 'asked: preparing' >> calls; echo 1; exit 0; }
+                [ "$asked" -lt "$THERE" ] && { echo 'asked: none there' >> calls; exit 1; }
+                echo 'asked: here to stay' >> calls; echo 0
                 SH,
         ] as $name => $body) {
             file_put_contents($this->dir . '/' . $name, "#!/bin/sh\n" . $body . "\n");
@@ -53,7 +53,7 @@ final class TheTestDatabaseIsMadeByTheServerThatStaysTest extends TestCase
     }
 
     /** @return array{string, string} what it said, and what reached MySQL */
-    private function ensure(int $refused): array
+    private function ensure(int $preparing, int $there): array
     {
         $script = (string) file_get_contents(dirname(__DIR__, 3) . '/scaffold/bin/semitexa');
         self::assertSame(1, preg_match('/^ensure_test_database\(\) \{\n.*?^\}\n/ms', $script, $function));
@@ -61,7 +61,7 @@ final class TheTestDatabaseIsMadeByTheServerThatStaysTest extends TestCase
             . "info() { echo \"info: \$*\"; }\nwarn() { echo \"warn: \$*\"; }\n" . $function[0]
             . "ensure_test_database ./compose '-f docker-compose.yml -f docker-compose.mysql.yml' semitexa_test\n");
         $process = proc_open(['sh', 'harness.sh'], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $this->dir, [
-            'PATH' => $this->dir . ':/usr/bin:/bin', 'REFUSED' => (string) $refused,
+            'PATH' => $this->dir . ':/usr/bin:/bin', 'PREPARING' => (string) $preparing, 'THERE' => (string) $there,
             'DB_USERNAME' => 'app', 'MYSQL_PASSWORD' => 'x', 'MYSQL_ROOT_PASSWORD' => 'y',
         ]);
         self::assertIsResource($process);
@@ -73,11 +73,14 @@ final class TheTestDatabaseIsMadeByTheServerThatStaysTest extends TestCase
     }
 
     #[Test]
-    public function the_sql_waits_for_the_server_that_listens_on_the_network(): void
+    public function the_sql_waits_for_the_server_that_takes_the_network(): void
     {
         self::assertSame(
-            ["info: Test database 'semitexa_test' is ready for 'app'.\n", "up\nrefused\nrefused\nanswered\nCREATE DATABASE IF NOT EXISTS semitexa_test\n"],
-            $this->ensure(refused: 2),
+            [
+                "info: Test database 'semitexa_test' is ready for 'app'.\n",
+                "up\nasked: preparing\nasked: none there\nasked: here to stay\nCREATE DATABASE IF NOT EXISTS semitexa_test\n",
+            ],
+            $this->ensure(preparing: 1, there: 2),
         );
     }
 
@@ -87,9 +90,9 @@ final class TheTestDatabaseIsMadeByTheServerThatStaysTest extends TestCase
         self::assertSame(
             [
                 "warn: Could not create the test database 'semitexa_test' or grant 'app' on it; the schema sync below will say why.\n",
-                "up\n" . str_repeat("refused\n", 30),
+                "up\n" . str_repeat("asked: preparing\n", 29) . "asked: none there\n",
             ],
-            $this->ensure(refused: 30),
+            $this->ensure(preparing: 29, there: 30),
         );
     }
 }
