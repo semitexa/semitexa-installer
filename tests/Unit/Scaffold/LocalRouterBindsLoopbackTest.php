@@ -40,11 +40,13 @@ final class LocalRouterBindsLoopbackTest extends TestCase
     #[Test]
     public function a_router_restart_applies_a_changed_compose_before_it_restarts(): void
     {
-        $restart = $this->function('cmd_local_router_restart');
+        // Start and restart are one function; ARouterThatDidNotStartIsSaidTest runs both.
+        self::assertStringContainsString("router_start_for_mode || exit 1\n", $this->function('cmd_local_router_restart'));
+        $start = $this->function('router_start_for_mode');
 
         foreach (['dns proxy', 'proxy'] as $services) {
-            $up = strpos($restart, "router_compose up -d {$services}\n");
-            $again = strpos($restart, "router_compose restart {$services}\n");
+            $up = strpos($start, "router_compose up -d {$services} ||");
+            $again = strpos($start, "router_restart_containers {$services} ||");
             self::assertNotFalse($up, "restart must run up -d {$services}: restart alone keeps the old ports");
             self::assertNotFalse($again);
             self::assertLessThan($again, $up);
@@ -76,12 +78,11 @@ final class LocalRouterBindsLoopbackTest extends TestCase
         self::assertStringNotContainsString('Rebinding', $all, 'the check reports; only start and restart rebind and say so');
         self::assertSame(['0', ''], $this->runWarn('127.0.0.1:80', '28.0.0'));
 
-        foreach (['router_start_for_mode', 'cmd_local_router_restart'] as $caller) {
-            $body = $this->function($caller);
-            $warn = strpos($body, 'router_check_before_rebind');
-            self::assertNotFalse($warn, "{$caller} checks the binding");
-            self::assertLessThan(strpos($body, 'router_compose up -d'), $warn, "{$caller} checks before up -d rebinds");
-        }
+        // local-router:restart goes through it too.
+        $body = $this->function('router_start_for_mode');
+        $warn = strpos($body, 'router_check_before_rebind');
+        self::assertNotFalse($warn, 'a start checks the binding');
+        self::assertLessThan(strpos($body, 'router_compose up -d'), $warn, 'and before up -d rebinds');
         $doctor = $this->function('cmd_local_router_doctor');
         self::assertStringContainsString('router_warn_if_public', $doctor);
         // It reports what it checked, not a boundary (a host routed to the bridge

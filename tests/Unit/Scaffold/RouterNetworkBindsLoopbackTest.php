@@ -144,15 +144,15 @@ final class RouterNetworkBindsLoopbackTest extends TestCase
         $compose = $this->function('router_generate_compose');
         self::assertMatchesRegularExpression('/^networks:\n  default:\n    name: router_default\n    external: true$/m', $compose, 'external: a down leaves it in place');
 
-        foreach (['router_start_for_mode', 'cmd_local_router_restart'] as $caller) {
-            $body = $this->function($caller);
-            $ensure = strpos($body, 'router_ensure_loopback_network');
-            self::assertNotFalse($ensure, "{$caller} makes the network");
-            $render = strpos($body, 'router_render');
-            self::assertNotFalse($render, "{$caller} renders");
-            self::assertLessThan($ensure, $render, "{$caller} renders first");
-            self::assertLessThan(strpos($body, 'router_compose up -d'), $ensure, "{$caller} makes it before up -d, which needs it");
-        }
+        // Start and restart are one function.
+        self::assertStringContainsString("router_start_for_mode || exit 1\n", $this->function('cmd_local_router_restart'));
+        $body = $this->function('router_start_for_mode');
+        $ensure = strpos($body, 'router_ensure_loopback_network');
+        self::assertNotFalse($ensure, 'a start makes the network');
+        $render = strpos($body, 'router_render');
+        self::assertNotFalse($render, 'a start renders');
+        self::assertLessThan($ensure, $render, 'it renders first');
+        self::assertLessThan(strpos($body, 'router_compose up -d'), $ensure, 'it makes it before up -d, which needs it');
     }
 
     /**
