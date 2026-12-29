@@ -2519,10 +2519,20 @@ port 5553'
         warn ".test names do not resolve on this Mac until $ROUTER_MACOS_RESOLVER exists: $_rmr_by_hand"
         return 1
     fi
+    # Only while there is none (set -C, a link counts): another tool may have written
+    # it since the question, or while sudo asked for a password. That one is shown,
+    # and the question is another one then (tk-installer-mac-resolver-made-over-one-written-meanwhile).
     if sudo mkdir -p "$(dirname "$ROUTER_MACOS_RESOLVER")" \
-        && printf '%s\n' "$_rmr_want" | sudo tee "$ROUTER_MACOS_RESOLVER" >/dev/null; then
+        && printf '%s\n' "$_rmr_want" | sudo sh -c 'set -C; { cat > "$1"; } 2>/dev/null' sh "$ROUTER_MACOS_RESOLVER"; then
         success "Created $ROUTER_MACOS_RESOLVER: .test names resolve through the shared router."
         return 0
+    fi
+    if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
+        return 0
+    fi
+    if [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
+        router_replace_macos_resolver
+        return $?
     fi
     warn "Could not create $ROUTER_MACOS_RESOLVER: .test names do not resolve on this Mac. Create it by hand: $_rmr_by_hand"
     return 1
@@ -2583,6 +2593,11 @@ router_macos_resolver_is_as_shown() {
 
 # Under the lock, and only while everything is as the person was told.
 router_move_macos_resolver() {
+    # Asked for now, not by the mv below: the file is compared after the password.
+    if ! sudo_ready && ! sudo -v; then
+        warn "sudo refused, so $ROUTER_MACOS_RESOLVER is left as it is. To replace it by hand: $_rmr_by_hand"
+        return 1
+    fi
     if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
         return 0
     fi

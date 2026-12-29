@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Installer\Tests\Unit\Scaffold;
 
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -139,6 +140,63 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         self::assertSame($this->tmp . '/theirs', readlink($this->tmp . '/etc/resolver-test.before-semitexa'));
         self::assertFalse(is_link($this->tmp . '/etc/resolver/test'));
         self::assertSame("nameserver 127.0.0.1\nport 5553\n", file_get_contents($this->tmp . '/etc/resolver/test'));
+    }
+
+    /**
+     * tk-installer-mac-resolver-made-over-one-written-meanwhile: there was no file when "Create" was asked. One that another
+     * tool made before the answer, or while sudo asked for a password, was written over without a copy.
+     */
+    #[Test]
+    #[TestWith(['router_confirm_system_change() { ASKS=$((${ASKS:-0} + 1)); echo "ASK $ASKS"; [ "$ASKS" != 1 ] || somebody; [ "$ASKS" = 1 ] || [ "$SECOND" = y ]; }'])]
+    #[TestWith(['router_confirm_system_change() { ASKS=$((${ASKS:-0} + 1)); echo "ASK $ASKS"; [ "$ASKS" = 1 ] || [ "$SECOND" = y ]; }; sudo() { [ "$1" != mkdir ] || somebody; "$@"; }'])]
+    public function on_a_mac_a_file_made_while_a_person_was_asked_is_shown_and_not_written_over(string $meanwhile): void
+    {
+        [$test, $kept] = [$this->tmp . '/etc/resolver/test', $this->tmp . '/etc/resolver-test.before-semitexa'];
+        $snippet = 'FAKE_UNAME=Darwin; tty_available() { return 0; }; somebody() { mkdir -p "$T/etc/resolver"; [ -e "$ROUTER_MACOS_RESOLVER" ] || echo "nameserver 10.0.0.1" > "$ROUTER_MACOS_RESOLVER"; }; ' . $meanwhile
+            . '; router_configure_test_resolver; echo "status=$?"';
+
+        $no = $this->shell('SECOND=n; ' . $snippet);
+        self::assertSame(['ASK 1', "WARN {$test} exists and says something else than the router needs:", '    nameserver 10.0.0.1', 'ASK 2'], array_slice($no, 1, 4));
+        self::assertSame('status=1', end($no));
+        self::assertSame("nameserver 10.0.0.1\n", file_get_contents($test));
+
+        unlink($test);
+        $yes = $this->shell('SECOND=y; ' . $snippet);
+        self::assertSame(["OK Replaced {$test}: .test names resolve through the shared router. What it said is in {$kept}.", 'status=0'], array_slice($yes, -2));
+        self::assertSame(["nameserver 127.0.0.1\nport 5553\n", "nameserver 10.0.0.1\n"], [file_get_contents($test), file_get_contents($kept)]);
+    }
+
+    /** What another run of ours made is what was wanted; a link is somebody's too, wherever it leads. */
+    #[Test]
+    public function on_a_mac_the_file_of_another_run_and_a_link_are_not_written_over_either(): void
+    {
+        $test = $this->tmp . '/etc/resolver/test';
+        $while = static fn (string $does): string => self::ASKED . 'ANSWER=y; sudo() { [ "$1" != mkdir ] || { "$@"; ' . $does . '; return 0; }; "$@"; }; router_configure_test_resolver; echo "status=$?"';
+
+        $done = $this->shell($while("printf 'nameserver 127.0.0.1\nport 5553\n' > '{$test}'"));
+        self::assertSame(['status=0'], array_slice($done, 2), 'nothing to say: it is set up');
+
+        unlink($test);
+        $this->shell(str_replace('ANSWER=y', 'ANSWER=y; router_replace_macos_resolver() { return 1; }', $while("ln -s '{$this->tmp}/nowhere' '{$test}'")));
+        self::assertSame([true, false], [is_link($test), is_file($this->tmp . '/nowhere')]);
+    }
+
+    /** sudo asks for a password when it is first needed, and that takes as long as a person takes. */
+    #[Test]
+    public function on_a_mac_the_file_is_compared_after_sudo_has_its_password(): void
+    {
+        [$test, $kept] = [$this->tmp . '/etc/resolver/test', $this->tmp . '/etc/resolver-test.before-semitexa'];
+        $this->somebodysResolver("nameserver 10.0.0.1\n");
+        $password = static fn (string $does): string => self::ASKED . 'SUDO_FREE=0; ANSWER=y; sudo() { [ "$1" != -v ] || { ' . $does . '; return; }; "$@"; }; router_configure_test_resolver; echo "status=$?"';
+
+        $said = $this->shell($password("echo 'nameserver 10.0.0.2' > '{$test}'"));
+        self::assertSame(["WARN {$test} or {$kept} has changed since you were asked, so nothing is replaced. Run this again.", 'status=1'], array_slice($said, -2));
+        $refused = $this->shell($password('false'));
+        self::assertStringStartsWith("WARN sudo refused, so {$test} is left as it is. To replace it by hand: sudo mv {$test} {$kept}", $refused[count($refused) - 2] ?? '');
+        self::assertSame("nameserver 10.0.0.2\n", file_get_contents($test));
+        self::assertFileDoesNotExist($kept);
+        self::assertSame('status=0', array_slice($this->shell($password('true')), -1)[0] ?? null);
+        self::assertSame("nameserver 10.0.0.2\n", file_get_contents($kept));
     }
 
     /** Two terminals ask at once: the second would move what the first one wrote over the copy that the first one kept. */
