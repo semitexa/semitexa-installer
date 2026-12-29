@@ -167,6 +167,41 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         self::assertFileDoesNotExist($this->tmp . '/lock', 'and the lock is given back');
     }
 
+    /** The lock is of one SEMITEXA_HOME: a run with another one comes in between the last look and the move, as while sudo asks for a password. */
+    #[Test]
+    public function on_a_mac_the_copy_that_a_run_with_another_home_kept_is_not_written_over(): void
+    {
+        [$test, $kept] = [$this->tmp . '/etc/resolver/test', $this->tmp . '/etc/resolver-test.before-semitexa'];
+        $other = "mv '{$test}' '{$kept}'; printf 'nameserver 127.0.0.1\nport 5553\n' > '{$test}'";
+
+        // An mv that replaced nothing ends with an error in one version and with success in another.
+        foreach (['"$@"', '"$@" 2>/dev/null || [ "$1" = mv ]'] as $mv) {
+            $this->somebodysResolver("nameserver 10.0.0.1\n");
+            $said = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" != mv ] || { ' . $other . '; }; ' . $mv . '; }; router_configure_test_resolver; echo "status=$?"');
+
+            // Some say themselves, before that, that they replaced nothing.
+            [$warned, $status] = array_slice($said, -2);
+            self::assertStringStartsWith("WARN Could not move {$test} aside, so it is left as it is.", $warned);
+            self::assertSame('status=1', $status);
+            self::assertSame(["nameserver 127.0.0.1\nport 5553\n", "nameserver 10.0.0.1\n"], [file_get_contents($test), file_get_contents($kept)]);
+            unlink($kept);
+        }
+    }
+
+    /** What a person says yes to is what is compared with the file before it is moved. */
+    #[Test]
+    public function on_a_mac_what_is_shown_is_what_is_replaced(): void
+    {
+        $test = $this->tmp . '/etc/resolver/test';
+        $this->somebodysResolver("nameserver 10.0.0.1\n");
+
+        $said = $this->shell(self::ASKED . 'ANSWER=y; dirname() { echo "nameserver 10.0.0.2" > "$ROUTER_MACOS_RESOLVER"; command dirname "$@"; }; router_configure_test_resolver; echo "status=$?"');
+
+        self::assertSame('    nameserver 10.0.0.1', $said[1] ?? null);
+        self::assertStringContainsString('has changed since you were asked, so nothing is replaced.', $said[3] ?? '');
+        self::assertSame("nameserver 10.0.0.2\n", file_get_contents($test));
+    }
+
     /** Ctrl-D at the question was taken for Enter, which is a yes. */
     #[Test]
     public function only_an_answer_is_a_yes(): void
@@ -290,7 +325,7 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
 
     private function somebodysResolver(string $says): void
     {
-        mkdir($this->tmp . '/etc/resolver', 0o755, true);
+        is_dir($this->tmp . '/etc/resolver') || mkdir($this->tmp . '/etc/resolver', 0o755, true);
         file_put_contents($this->tmp . '/etc/resolver/test', $says);
     }
 
