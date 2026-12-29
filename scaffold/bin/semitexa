@@ -2423,7 +2423,8 @@ host_os() {
 router_confirm_system_change() {
     if tty_available; then
         printf "%s? %s [Y/n]%s " "$C_YELLOW" "$1" "$C_RESET"
-        read -r _rcs_ans </dev/tty
+        # Ctrl-D is no answer, and so no yes; the same at the questions below.
+        read -r _rcs_ans </dev/tty || { _rcs_ans="n"; echo; }
     elif sudo_ready; then
         _rcs_ans="y"
     else
@@ -2443,7 +2444,7 @@ router_configure_resolved_for_test() {
         warn "systemd-resolved has DNSStubListener=no (breaks shared .test resolution)."
         if tty_available; then
             printf "%s? Do you want to fix this automatically? (requires sudo) [Y/n]%s " "$C_YELLOW" "$C_RESET"
-            read -r _ans </dev/tty
+            read -r _ans </dev/tty || { _ans="n"; echo; }
         elif sudo_ready; then
             _ans="y"
         else
@@ -2464,7 +2465,7 @@ router_configure_resolved_for_test() {
         info "Shared Semitexa router is not yet bound to .test."
         if tty_available; then
             printf "%s? Do you want to configure this automatically? (requires sudo) [Y/n]%s " "$C_YELLOW" "$C_RESET"
-            read -r _ans </dev/tty
+            read -r _ans </dev/tty || { _ans="n"; echo; }
         elif sudo_ready; then
             _ans="y"
         else
@@ -2499,11 +2500,18 @@ ROUTER_MACOS_RESOLVER=/etc/resolver/test
 
 # macOS: one file sends every .test name to the router's dnsmasq on 5553.
 # Says what it set up; refuses loudly, with the command to run, when it cannot.
+# A file that says something else is somebody's own (dnsmasq, Valet): it is
+# moved aside, never written over, and only a person may say yes to that
+# (tk-installer-mac-resolver-is-overwritten).
 router_configure_macos_resolver() {
     _rmr_want='nameserver 127.0.0.1
 port 5553'
     if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
         return 0
+    fi
+    if [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
+        router_replace_macos_resolver
+        return $?
     fi
     _rmr_by_hand="sudo mkdir -p $(dirname "$ROUTER_MACOS_RESOLVER") && printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee $ROUTER_MACOS_RESOLVER"
     info "Shared Semitexa router is not yet bound to .test on this Mac."
@@ -2517,6 +2525,85 @@ port 5553'
         return 0
     fi
     warn "Could not create $ROUTER_MACOS_RESOLVER: .test names do not resolve on this Mac. Create it by hand: $_rmr_by_hand"
+    return 1
+}
+
+# The same where the file is there already. Kept beside the directory, not in
+# it: macOS takes every file in there for the resolver of the domain it is named.
+router_replace_macos_resolver() {
+    _rmr_shown="$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" || :
+    _rmr_base="$(dirname "$ROUTER_MACOS_RESOLVER")-$(basename "$ROUTER_MACOS_RESOLVER").before-semitexa"
+    _rmr_kept="$_rmr_base"
+    _rmr_n=1
+    while [ -e "$_rmr_kept" ] || [ -L "$_rmr_kept" ]; do
+        _rmr_n=$((_rmr_n + 1))
+        _rmr_kept="$_rmr_base.$_rmr_n"
+    done
+    _rmr_by_hand="sudo mv $ROUTER_MACOS_RESOLVER $_rmr_kept && printf 'nameserver 127.0.0.1\\nport 5553\\n' | sudo tee $ROUTER_MACOS_RESOLVER"
+    warn "$ROUTER_MACOS_RESOLVER exists and says something else than the router needs:"
+    if [ -n "$_rmr_shown" ]; then
+        printf '%s\n' "$_rmr_shown" | sed -n '1,20s/^/    /p'
+    else
+        echo "    (nothing that can be read)"
+    fi
+    if ! tty_available; then
+        warn "There is nobody to ask whether it may be replaced, so .test names do not resolve through the router on this Mac. To replace it: $_rmr_by_hand"
+        return 1
+    fi
+    if ! router_confirm_system_change "Replace it, so .test names resolve through the router, and keep it as $_rmr_kept? (requires sudo)" "the .test resolver on macOS"; then
+        if router_macos_resolver_is_as_shown; then
+            warn "$ROUTER_MACOS_RESOLVER is left as it is: .test names do not resolve through the router on this Mac. To replace it: $_rmr_by_hand"
+        fi
+        return 1
+    fi
+    # Asked without the lock, done under it: a run in another terminal may have
+    # asked the same and been answered first (review, installer#166).
+    if ! router_lock_acquire; then
+        warn "$ROUTER_MACOS_RESOLVER is left as it is: ${ROUTER_LOCK_HOLDER:-another run} is at work on the shared router. Run this again when it has ended."
+        return 1
+    fi
+    _rmr_status=0
+    router_move_macos_resolver || _rmr_status=$?
+    router_lock_release
+    return "$_rmr_status"
+}
+
+# Whether the file is there as the person was shown it, and the place to keep it
+# in is still free. Says so when not; the command to run by hand would then
+# write over what another run has kept.
+router_macos_resolver_is_as_shown() {
+    if [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
+        if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_shown" ] && [ ! -e "$_rmr_kept" ] && [ ! -L "$_rmr_kept" ]; then
+            return 0
+        fi
+    fi
+    warn "$ROUTER_MACOS_RESOLVER or $_rmr_kept has changed since you were asked, so nothing is replaced. Run this again."
+    return 1
+}
+
+# Under the lock, and only while everything is as the person was told.
+router_move_macos_resolver() {
+    if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
+        return 0
+    fi
+    router_macos_resolver_is_as_shown || return 1
+    # The lock is of one SEMITEXA_HOME, the file of the machine: -n leaves alone
+    # a copy that a run with another home has kept since.
+    if ! sudo mv -n "$ROUTER_MACOS_RESOLVER" "$_rmr_kept" || [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
+        if router_macos_resolver_is_as_shown; then
+            warn "Could not move $ROUTER_MACOS_RESOLVER aside, so it is left as it is. To replace it by hand: $_rmr_by_hand"
+        fi
+        return 1
+    fi
+    if printf 'nameserver 127.0.0.1\nport 5553\n' | sudo tee "$ROUTER_MACOS_RESOLVER" >/dev/null; then
+        success "Replaced $ROUTER_MACOS_RESOLVER: .test names resolve through the shared router. What it said is in $_rmr_kept."
+        return 0
+    fi
+    if sudo rm -f "$ROUTER_MACOS_RESOLVER" && sudo mv "$_rmr_kept" "$ROUTER_MACOS_RESOLVER"; then
+        warn "Could not write $ROUTER_MACOS_RESOLVER, so it is put back as it was. To replace it by hand: $_rmr_by_hand"
+    else
+        warn "Could not write $ROUTER_MACOS_RESOLVER, and could not put it back: what it said is in $_rmr_kept. To put it back: sudo mv $_rmr_kept $ROUTER_MACOS_RESOLVER"
+    fi
     return 1
 }
 
@@ -2752,27 +2839,48 @@ router_check_before_rebind() {
     return 0
 }
 
+# Brings the router up for its mode; start and restart are the same thing.
+# 0: it runs. 1: a file it reads could not be written, which the render said.
+# 2: its containers did not start, or not again, said here. Every step answers for itself:
+# the callers ask in a test, where set -e stops on nothing, and a port that was
+# taken ended in "started" (tk-installer-router-failures-go-unsaid). $1: the
+# domain being registered, if one is.
 router_start_for_mode() {
     _mode="$(router_mode_get)"
     router_check_before_rebind
-    # Said by the render; server:start calls this in a test, where set -e
-    # does not stop on it.
     router_render || return 1
     router_ensure_loopback_network
+    # up -d first: `restart` keeps a container's old configuration, so a
+    # rendered compose with new ports (127.0.0.1:80, 2026-11-09) never reached
+    # the running router. up -d recreates what changed; restart then reloads
+    # the Caddy and dnsmasq files the containers mount.
     case "$_mode" in
         dns)
-            router_apply_name_resolution
-            router_compose up -d dns proxy
+            router_compose up -d dns proxy || { router_say_not_started; return 2; }
+            # Only now: names sent to a listener that is not there resolve nowhere.
+            router_apply_name_resolution "${1:-}"
             router_reconnect_all; router_generate_proxy_config || return 1
-            router_compose restart dns proxy >/dev/null 2>&1 || true
+            router_restart_containers dns proxy || return 2
             ;;
         hosts)
-            router_compose up -d proxy
+            router_compose up -d proxy || { router_say_not_started; return 2; }
             router_reconnect_all; router_generate_proxy_config || return 1
             router_compose stop dns >/dev/null 2>&1 || true
-            router_compose restart proxy >/dev/null 2>&1 || true
+            router_restart_containers proxy || return 2
             ;;
     esac
+}
+
+# Quiet when it works; what Compose said, when it does not.
+router_restart_containers() {
+    _rrc_out="$(router_compose restart "$@" 2>&1)" && return 0
+    printf '%s\n' "$_rrc_out" >&2
+    warn "The shared router did not restart, so .test names may not answer, or as they did before; Docker says why above. Then run: bin/semitexa local-router:restart"
+    return 1
+}
+
+router_say_not_started() {
+    warn "The shared router did not start, so .test names do not answer; Docker says why above. It needs 127.0.0.1:80, and 127.0.0.1:5553 in dns mode, free, and its images here or a registry that answers. Then run: bin/semitexa local-router:start"
 }
 
 # The shared proxy runs the image it was created from. A pin that moved (an
@@ -2836,7 +2944,7 @@ cmd_local_router_init() {
 cmd_local_router_start() {
     printf "\n%s%s Semitexa — Shared Local Router Start %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
     cmd_local_router_init >/dev/null
-    router_start_for_mode
+    router_start_for_mode || exit 1
     success "Shared local router started."
     info "Mode: $(router_mode_get)"
     printf "\n"
@@ -2856,26 +2964,7 @@ cmd_local_router_stop() {
 cmd_local_router_restart() {
     printf "\n%s%s Semitexa — Shared Local Router Restart %s\n\n" "$C_BOLD" "$C_CYAN" "$C_RESET"
     cmd_local_router_init >/dev/null
-    router_check_before_rebind
-    router_render
-    router_ensure_loopback_network
-    _mode="$(router_mode_get)"
-    # up -d first: `restart` keeps a container's old configuration, so a
-    # rendered compose with new ports (127.0.0.1:80, 2026-11-09) never reached
-    # the running router. up -d recreates what changed; restart then reloads
-    # the Caddy and dnsmasq files the containers mount.
-    case "$_mode" in
-        dns)
-            router_compose up -d dns proxy
-            router_reconnect_all; router_generate_proxy_config
-            router_compose restart dns proxy
-            ;;
-        hosts)
-            router_compose up -d proxy
-            router_reconnect_all; router_generate_proxy_config
-            router_compose restart proxy
-            ;;
-    esac
+    router_start_for_mode || exit 1
     success "Shared local router restarted."
     printf "\n"
 }
@@ -3004,7 +3093,7 @@ cmd_local_domain_mode() {
     success "Shared local router mode set to $_mode."
     case "$_mode" in
         dns)
-            info "Restart the shared router to enable shared .test DNS."
+            info "Run bin/semitexa local-router:restart to enable shared .test DNS."
             ;;
         hosts)
             info "Future domain registrations will write /etc/hosts entries."
@@ -3027,14 +3116,12 @@ cmd_local_domain_add() {
     cmd_local_router_init >/dev/null
     router_registry_write_entry "$_domain" "$_port" "$(router_mode_get)"
     router_render
-    router_apply_name_resolution "$_domain"
-    if [ -f "$ROUTER_COMPOSE" ]; then
-        router_start_for_mode
-        if [ "$(router_mode_get)" = "dns" ]; then
-            router_compose restart dns proxy >/dev/null 2>&1 || true
-        else
-            router_compose restart proxy >/dev/null 2>&1 || true
-        fi
+    # In hosts mode its line in /etc/hosts needs no router. In dns mode the start
+    # sets the resolver up, once there is something to send names to.
+    [ "$(router_mode_get)" != hosts ] || router_apply_name_resolution "$_domain"
+    if ! router_start_for_mode "$_domain"; then
+        warn "$_domain is registered. It answers once the shared router runs and this computer sends .test names to it; what failed is said above."
+        exit 1
     fi
 
     success "Registered shared local domain: $_domain -> http://host.docker.internal:${_port}"
@@ -3855,6 +3942,7 @@ cmd_server_start() {
     dev_surfaces_public_host_warning
 
     # ── Pre-flight Checks (Proxy & DNS) ──────────────────────────────
+    _router=0
     if project_has_shared_domains; then
         router_sync_project_domains || :
         if command -v ss >/dev/null 2>&1; then
@@ -3865,7 +3953,7 @@ cmd_server_start() {
                     warn "Port 80 is occupied by '$_port80_proc' (PID: $_port80_pid)."
                     warn "The shared Semitexa proxy will fail to start."
                     printf "%s? Do you want to stop it now? (requires sudo) [Y/n]%s " "$C_YELLOW" "$C_RESET"
-                    read -r _ans </dev/tty
+                    read -r _ans </dev/tty || { _ans="n"; echo; }
                     if [ "$_ans" != "n" ] && [ "$_ans" != "N" ]; then
                         sudo systemctl stop "$_port80_proc" 2>/dev/null || sudo kill -9 "$_port80_pid"
                         success "Attempted to stop $_port80_proc."
@@ -3876,11 +3964,18 @@ cmd_server_start() {
         fi
 
         info "Project uses shared local routing. Ensuring shared router is running..."
-        if ! router_start_for_mode; then
-            error "Failed to start the shared local router."
-            info "Inspect it with: bin/semitexa local-router:doctor"
-            exit 1
-        fi
+        router_start_for_mode || _router=$?
+        case "$_router" in
+            0) ;;
+            # The app does not need the router: it answers on its own port, and a
+            # person may have kept what holds port 80 when asked just above.
+            2) warn "Starting the project all the same." ;;
+            *)
+                error "Failed to start the shared local router."
+                info "Inspect it with: bin/semitexa local-router:doctor"
+                exit 1
+                ;;
+        esac
     fi
 
     # Before the ownership handover: with files to hand over it runs the same
@@ -3920,7 +4015,10 @@ cmd_server_start() {
     # Show project-specific URLs. Shared-router (.test) domains take priority;
     # fall back to http://<project>.localhost:<port> when no domains are registered.
     _direct="$(project_localhost_url "$_port")"
-    if project_has_shared_domains; then
+    if [ "$_router" -ne 0 ]; then
+        info "App:  ${C_GREEN}${_direct}${C_RESET}"
+        warn "Its .test names may not answer because of the shared router (see above). Inspect it with: bin/semitexa local-router:doctor"
+    elif project_has_shared_domains; then
         info "App URLs:"
         router_list_project_domains | while IFS= read -r _dom; do
             [ -n "$_dom" ] || continue
