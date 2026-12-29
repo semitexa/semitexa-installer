@@ -2551,7 +2551,9 @@ router_replace_macos_resolver() {
         return 1
     fi
     if ! router_confirm_system_change "Replace it, so .test names resolve through the router, and keep it as $_rmr_kept? (requires sudo)" "the .test resolver on macOS"; then
-        warn "$ROUTER_MACOS_RESOLVER is left as it is: .test names do not resolve through the router on this Mac. To replace it: $_rmr_by_hand"
+        if router_macos_resolver_is_as_shown; then
+            warn "$ROUTER_MACOS_RESOLVER is left as it is: .test names do not resolve through the router on this Mac. To replace it: $_rmr_by_hand"
+        fi
         return 1
     fi
     # Asked without the lock, done under it: a run in another terminal may have

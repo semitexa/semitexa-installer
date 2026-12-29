@@ -22,6 +22,9 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
     /** A person at a terminal, who answers $ANSWER. */
     private const ASKED = 'FAKE_UNAME=Darwin; tty_available() { return 0; }; router_confirm_system_change() { printf "ASK %s\n" "$1"; [ "$ANSWER" = y ]; }; ';
 
+    /** A tee that fails has read what it was given: or the shell says "Broken pipe" now and then. */
+    private const READS = '[ "$1" != tee ] || cat > /dev/null;';
+
     private string $tmp = '';
 
     protected function setUp(): void
@@ -167,6 +170,13 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         self::assertSame(['status=0'], array_slice($this->shell($meanwhile($first)), 2), 'the other run has done it');
         self::assertSame(["nameserver 127.0.0.1\nport 5553\n", "nameserver 10.0.0.2\n"], [file_get_contents($test), file_get_contents($kept)]);
 
+        // The command to run by hand, which a "no" is told, would write over what the other run has kept.
+        [$kept2, $test2] = ["{$kept}.2", "nameserver 10.0.0.4\n"];
+        file_put_contents($test, $test2);
+        self::assertSame(["WARN {$test} or {$kept2} has changed since you were asked, so nothing is replaced. Run this again.", 'status=1'], array_slice($this->shell($meanwhile(str_replace($kept, $kept2, $first) . '; return 1')), 2));
+        self::assertSame(["nameserver 127.0.0.1\nport 5553\n", $test2], [file_get_contents($test), file_get_contents($kept2)]);
+        unlink($kept2);
+
         file_put_contents($test, "nameserver 10.0.0.3\n");
         self::assertSame(['status=0'], array_slice($this->shell($meanwhile(':')), 3), 'done under the lock');
         self::assertFileDoesNotExist($this->tmp . '/lock', 'and the lock is given back');
@@ -255,7 +265,7 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         $this->somebodysResolver("nameserver 10.0.0.1\n");
 
         foreach (['mv' => 'aside, so it is left as it is.', 'tee' => 'so it is put back as it was.'] as $fails => $said) {
-            $out = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = ' . $fails . ' ] && return 1; "$@"; }; router_configure_test_resolver; echo "status=$?"');
+            $out = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = ' . $fails . ' ] && { ' . self::READS . ' return 1; }; "$@"; }; router_configure_test_resolver; echo "status=$?"');
             self::assertStringContainsString($said, $out[3] ?? '');
             self::assertSame(['status=1'], array_slice($out, 4));
             self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/etc/resolver/test'));
@@ -272,12 +282,12 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         $this->somebodysResolver("nameserver 10.0.0.1\n");
 
         // Written in part: the rest of it goes, and what was there is back.
-        $part = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = tee ] && { echo nameserver > "$2"; return 1; }; "$@"; }; router_configure_test_resolver; echo "status=$?"');
+        $part = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = tee ] && { ' . self::READS . ' echo nameserver > "$2"; return 1; }; "$@"; }; router_configure_test_resolver; echo "status=$?"');
         self::assertStringContainsString('so it is put back as it was.', $part[3] ?? '');
         self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/etc/resolver/test'));
         self::assertFileDoesNotExist($this->tmp . '/etc/resolver-test.before-semitexa');
 
-        $lost = $this->shell(self::ASKED . 'ANSWER=y; sudo() { case "$1" in tee|rm) return 1 ;; esac; "$@"; }; router_configure_test_resolver; echo "status=$?"');
+        $lost = $this->shell(self::ASKED . 'ANSWER=y; sudo() { case "$1" in tee|rm) ' . self::READS . ' return 1 ;; esac; "$@"; }; router_configure_test_resolver; echo "status=$?"');
         self::assertStringContainsString("could not put it back: what it said is in {$this->tmp}/etc/resolver-test.before-semitexa. To put it back: sudo mv {$this->tmp}/etc/resolver-test.before-semitexa {$this->tmp}/etc/resolver/test", $lost[3] ?? '');
         self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/etc/resolver-test.before-semitexa'));
     }
