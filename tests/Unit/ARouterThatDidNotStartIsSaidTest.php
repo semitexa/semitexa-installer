@@ -19,6 +19,9 @@ final class ARouterThatDidNotStartIsSaidTest extends TestCase
     private const NOT_STARTED = 'WARN The shared router did not start, so .test names do not answer; Docker says why above. It needs 127.0.0.1:80, '
         . 'and 127.0.0.1:5553 in dns mode, free, and its images here or a registry that answers. Then run: bin/semitexa local-router:start';
 
+    private const NOT_AGAIN = 'WARN The shared router did not restart, so .test names may not answer, or as they did before; Docker says why above. '
+        . 'Then run: bin/semitexa local-router:restart';
+
     /** What the script has around these functions. $UP, $AGAIN and $RENDER are the answers of up, restart and the render. */
     private const AROUND = <<<'SH'
         set -e
@@ -76,7 +79,7 @@ final class ARouterThatDidNotStartIsSaidTest extends TestCase
 
         // It came up and then did not start again with the files it reads: what Compose said is shown.
         self::assertSame(
-            ['compose up -d dns proxy', 'the resolver is set up', 'compose restart dns proxy', 'what Compose says', self::NOT_STARTED, 'exit=1'],
+            ['compose up -d dns proxy', 'the resolver is set up', 'compose restart dns proxy', 'what Compose says', self::NOT_AGAIN, 'exit=1'],
             $this->shell('AGAIN=1; ' . $command),
         );
         self::assertSame(['a file was not written', 'exit=1'], $this->shell('RENDER=1; ' . $command), 'the render says it by itself');
@@ -97,7 +100,7 @@ final class ARouterThatDidNotStartIsSaidTest extends TestCase
             $this->shell('MODE=hosts; ' . $add),
         );
         self::assertSame(
-            ['entry shop.test', 'compose up -d dns proxy', 'Bind for 127.0.0.1:80 failed: port is already allocated', self::NOT_STARTED, 'WARN shop.test is registered, and answers once the shared router runs.', 'exit=1'],
+            ['entry shop.test', 'compose up -d dns proxy', 'Bind for 127.0.0.1:80 failed: port is already allocated', self::NOT_STARTED, 'WARN shop.test is registered, and answers once the shared router has started without an error.', 'exit=1'],
             $this->shell('UP=1; ' . $add),
         );
     }
@@ -117,15 +120,20 @@ final class ARouterThatDidNotStartIsSaidTest extends TestCase
         $without = $this->shell('UP=1; ' . $start);
         self::assertSame([
             self::NOT_STARTED,
-            'WARN Starting the project without the shared router.',
+            'WARN Starting the project all the same.',
             'INFO Starting containers...',
             'the app starts',
             'OK Semitexa environment started!',
             'INFO App:  http://shop.localhost:8080',
-            'WARN Its .test names do not answer: the shared router did not start (see above). Inspect it with: bin/semitexa local-router:doctor',
+            'WARN Its .test names may not answer because of the shared router (see above). Inspect it with: bin/semitexa local-router:doctor',
         ], array_slice($without, (int) array_search(self::NOT_STARTED, $without, true), 7));
         self::assertStringNotContainsString('http://shop.test', implode("\n", $without));
         self::assertSame('exit=0', $without[count($without) - 1]);
+
+        // It runs, and did not start again: nothing says that it does not run.
+        $notAgain = $this->shell('AGAIN=1; ' . $start);
+        self::assertSame([self::NOT_AGAIN, 'WARN Starting the project all the same.'], array_slice($notAgain, (int) array_search(self::NOT_AGAIN, $notAgain, true), 2));
+        self::assertSame('exit=0', $notAgain[count($notAgain) - 1]);
 
         $with = implode("\n", $this->shell($start));
         self::assertStringContainsString("INFO App URLs:\n          http://shop.test\n          http://shop.localhost:8080 (direct)\n", $with);

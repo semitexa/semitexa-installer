@@ -41,7 +41,7 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         $functions = '';
         foreach ([
             'tty_available', 'sudo_ready', 'host_os', 'router_confirm_system_change',
-            'router_configure_macos_resolver', 'router_replace_macos_resolver', 'router_configure_windows_nrpt', 'router_configure_test_resolver',
+            'router_configure_macos_resolver', 'router_replace_macos_resolver', 'router_move_macos_resolver', 'router_configure_windows_nrpt', 'router_configure_test_resolver',
         ] as $name) {
             $functions .= self::function($name) . "\n";
         }
@@ -54,6 +54,7 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
             . $functions
             // After the real ones: no TTY here, and sudo runs the command as it is.
             . 'tty_available() { return 1; }; sudo_ready() { [ "${SUDO_FREE:-1}" = 1 ]; }; sudo() { "$@"; }' . "\n"
+            . 'router_lock_acquire() { ROUTER_LOCK_HOLDER="another bin/semitexa run (process 7)"; [ "${LOCKED:-0}" = 0 ] && : > "$T/lock"; }; router_lock_release() { rm "$T/lock"; }' . "\n"
             . 'uname() { echo "$FAKE_UNAME"; }; router_configure_resolved_for_test() { echo "systemd-resolved"; }' . "\n");
     }
 
@@ -134,6 +135,51 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/theirs'));
         self::assertSame($this->tmp . '/theirs', readlink($this->tmp . '/etc/resolver-test.before-semitexa'));
         self::assertFalse(is_link($this->tmp . '/etc/resolver/test'));
+        self::assertSame("nameserver 127.0.0.1\nport 5553\n", file_get_contents($this->tmp . '/etc/resolver/test'));
+    }
+
+    /** Two terminals ask at once: the second would move what the first one wrote over the copy that the first one kept. */
+    #[Test]
+    public function on_a_mac_what_changed_while_a_person_was_asked_is_not_replaced(): void
+    {
+        [$test, $kept] = [$this->tmp . '/etc/resolver/test', $this->tmp . '/etc/resolver-test.before-semitexa'];
+        $this->somebodysResolver("nameserver 10.0.0.1\n");
+        $meanwhile = static fn (string $does): string => 'FAKE_UNAME=Darwin; tty_available() { return 0; }; sudo() { [ -e "$T/lock" ] || echo "without the lock: $*"; "$@"; }; '
+            . 'router_confirm_system_change() { ' . $does . '; }; router_configure_test_resolver; echo "status=$?"';
+
+        $changed = $this->shell($meanwhile("echo 'nameserver 10.0.0.2' > '{$test}'"));
+        self::assertSame(["WARN {$test} or {$kept} has changed since you were asked, so nothing is replaced. Run this again.", 'status=1'], array_slice($changed, 2));
+        $taken = $this->shell($meanwhile("echo theirs > '{$kept}'"));
+        self::assertSame($changed[2], $taken[2] ?? null);
+        self::assertSame(["nameserver 10.0.0.2\n", "theirs\n"], [file_get_contents($test), file_get_contents($kept)]);
+        unlink($kept);
+
+        $held = $this->shell('LOCKED=1; ' . $meanwhile(':'));
+        self::assertSame(["WARN {$test} is left as it is: another bin/semitexa run (process 7) is at work on the shared router. Run this again when it has ended.", 'status=1'], array_slice($held, 2));
+        self::assertFileDoesNotExist($kept);
+
+        $first = "mv '{$test}' '{$kept}'; printf 'nameserver 127.0.0.1\nport 5553\n' > '{$test}'";
+        self::assertSame(['status=0'], array_slice($this->shell($meanwhile($first)), 2), 'the other run has done it');
+        self::assertSame(["nameserver 127.0.0.1\nport 5553\n", "nameserver 10.0.0.2\n"], [file_get_contents($test), file_get_contents($kept)]);
+
+        file_put_contents($test, "nameserver 10.0.0.3\n");
+        self::assertSame(['status=0'], array_slice($this->shell($meanwhile(':')), 3), 'done under the lock');
+        self::assertFileDoesNotExist($this->tmp . '/lock', 'and the lock is given back');
+    }
+
+    /** Ctrl-D at the question was taken for Enter, which is a yes. */
+    #[Test]
+    public function only_an_answer_is_a_yes(): void
+    {
+        $confirm = str_replace('/dev/tty', '"$T/answer"', self::function('router_confirm_system_change'));
+
+        foreach (["\n" => 0, "y\n" => 0, "n\n" => 1, "N\n" => 1, '' => 1] as $answer => $status) {
+            file_put_contents($this->tmp . '/answer', $answer);
+            $said = $this->shell('tty_available() { return 0; }; ' . $confirm . "\n" . 'router_confirm_system_change Really? it; echo "status=$?"');
+            self::assertStringEndsWith("status={$status}", implode("\n", $said), json_encode($answer, JSON_THROW_ON_ERROR));
+        }
+        // But for the question on another port for the project, which is done without a question too where nobody can be asked.
+        self::assertSame(1, preg_match_all('#read -r _[a-z_]*ans </dev/tty(?! \|\| \{ _[a-z_]*ans="n"; echo; \})#', self::script()), 'one question more, and Ctrl-D is a yes to it');
     }
 
     #[Test]
@@ -167,6 +213,12 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
             self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/etc/resolver/test'));
             self::assertFileDoesNotExist($this->tmp . '/etc/resolver-test.before-semitexa');
         }
+
+        // Written in part: the rest of it goes, and what was there is back.
+        $part = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = tee ] && { echo nameserver > "$2"; return 1; }; "$@"; }; router_configure_test_resolver; echo "status=$?"');
+        self::assertStringContainsString('so it is put back as it was.', $part[3] ?? '');
+        self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/etc/resolver/test'));
+        self::assertFileDoesNotExist($this->tmp . '/etc/resolver-test.before-semitexa');
 
         $lost = $this->shell(self::ASKED . 'ANSWER=y; sudo() { case "$1" in tee|rm) return 1 ;; esac; "$@"; }; router_configure_test_resolver; echo "status=$?"');
         self::assertStringContainsString("could not put it back: what it said is in {$this->tmp}/etc/resolver-test.before-semitexa. To put it back: sudo mv {$this->tmp}/etc/resolver-test.before-semitexa {$this->tmp}/etc/resolver/test", $lost[3] ?? '');
