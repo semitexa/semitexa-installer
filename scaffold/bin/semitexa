@@ -2566,20 +2566,31 @@ router_replace_macos_resolver() {
     return "$_rmr_status"
 }
 
+# Whether the file is there as the person was shown it, and the place to keep it
+# in is still free. Says so when not; the command to run by hand would then
+# write over what another run has kept.
+router_macos_resolver_is_as_shown() {
+    if [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
+        if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_shown" ] && [ ! -e "$_rmr_kept" ] && [ ! -L "$_rmr_kept" ]; then
+            return 0
+        fi
+    fi
+    warn "$ROUTER_MACOS_RESOLVER or $_rmr_kept has changed since you were asked, so nothing is replaced. Run this again."
+    return 1
+}
+
 # Under the lock, and only while everything is as the person was told.
 router_move_macos_resolver() {
-    _rmr_now="$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" || :
-    if [ "$_rmr_now" = "$_rmr_want" ]; then
+    if [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
         return 0
     fi
-    if [ "$_rmr_now" != "$_rmr_shown" ] || [ -e "$_rmr_kept" ] || [ -L "$_rmr_kept" ]; then
-        warn "$ROUTER_MACOS_RESOLVER or $_rmr_kept has changed since you were asked, so nothing is replaced. Run this again."
-        return 1
-    fi
+    router_macos_resolver_is_as_shown || return 1
     # The lock is of one SEMITEXA_HOME, the file of the machine: -n leaves alone
     # a copy that a run with another home has kept since.
     if ! sudo mv -n "$ROUTER_MACOS_RESOLVER" "$_rmr_kept" || [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
-        warn "Could not move $ROUTER_MACOS_RESOLVER aside, so it is left as it is. To replace it by hand: $_rmr_by_hand"
+        if router_macos_resolver_is_as_shown; then
+            warn "Could not move $ROUTER_MACOS_RESOLVER aside, so it is left as it is. To replace it by hand: $_rmr_by_hand"
+        fi
         return 1
     fi
     if printf 'nameserver 127.0.0.1\nport 5553\n' | sudo tee "$ROUTER_MACOS_RESOLVER" >/dev/null; then
@@ -3107,7 +3118,7 @@ cmd_local_domain_add() {
     # sets the resolver up, once there is something to send names to.
     [ "$(router_mode_get)" != hosts ] || router_apply_name_resolution "$_domain"
     if ! router_start_for_mode "$_domain"; then
-        warn "$_domain is registered. It answers once the shared router runs and this computer sends .test names to it; what stands in the way is said above."
+        warn "$_domain is registered. It answers once the shared router runs and this computer sends .test names to it; what failed is said above."
         exit 1
     fi
 

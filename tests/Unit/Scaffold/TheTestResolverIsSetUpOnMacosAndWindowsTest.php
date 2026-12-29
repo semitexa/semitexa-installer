@@ -41,7 +41,7 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         $functions = '';
         foreach ([
             'tty_available', 'sudo_ready', 'host_os', 'router_confirm_system_change',
-            'router_configure_macos_resolver', 'router_replace_macos_resolver', 'router_move_macos_resolver', 'router_configure_windows_nrpt', 'router_configure_test_resolver',
+            'router_configure_macos_resolver', 'router_replace_macos_resolver', 'router_macos_resolver_is_as_shown', 'router_move_macos_resolver', 'router_configure_windows_nrpt', 'router_configure_test_resolver',
         ] as $name) {
             $functions .= self::function($name) . "\n";
         }
@@ -153,6 +153,11 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
         self::assertSame($changed[2], $taken[2] ?? null);
         self::assertSame(["nameserver 10.0.0.2\n", "theirs\n"], [file_get_contents($test), file_get_contents($kept)]);
         unlink($kept);
+        self::assertSame($changed[2], $this->shell($meanwhile("ln -s '{$this->tmp}/nowhere' '{$kept}'"))[2] ?? null, 'a link that leads nowhere is there too');
+        unlink($kept);
+        file_put_contents($test, '');
+        self::assertSame($changed[2], $this->shell($meanwhile("rm '{$test}'"))[2] ?? null, 'an empty one that is gone is not the empty one that was shown');
+        file_put_contents($test, "nameserver 10.0.0.2\n");
 
         $held = $this->shell('LOCKED=1; ' . $meanwhile(':'));
         self::assertSame(["WARN {$test} is left as it is: another bin/semitexa run (process 7) is at work on the shared router. Run this again when it has ended.", 'status=1'], array_slice($held, 2));
@@ -172,18 +177,26 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
     public function on_a_mac_the_copy_that_a_run_with_another_home_kept_is_not_written_over(): void
     {
         [$test, $kept] = [$this->tmp . '/etc/resolver/test', $this->tmp . '/etc/resolver-test.before-semitexa'];
-        $other = "mv '{$test}' '{$kept}'; printf 'nameserver 127.0.0.1\nport 5553\n' > '{$test}'";
+        $moved = "mv '{$test}' '{$kept}'";
+        $wrote = "printf 'nameserver 127.0.0.1\nport 5553\n' > '{$test}'";
+        // A command to run by hand, as after another failure, would write over the copy.
+        $changed = ["WARN {$test} or {$kept} has changed since you were asked, so nothing is replaced. Run this again.", 'status=1'];
+        $done = ["OK Replaced {$test}: .test names resolve through the shared router. What it said is in {$kept}.", 'status=0'];
+        // An mv -n that finds the place taken does nothing, and ends with an error (newer GNU) or with success (a Mac).
+        [$fails, $succeeds] = [1, 0];
 
-        // An mv that replaced nothing ends with an error in one version and with success in another.
-        foreach (['"$@"', '"$@" 2>/dev/null || [ "$1" = mv ]'] as $mv) {
+        foreach ([
+            'the other has done, an error' => ["{$moved}; {$wrote}", $fails, $changed, true],
+            'the other has done, success' => ["{$moved}; {$wrote}", $succeeds, $changed, true],
+            'the other is half way, an error' => [$moved, $fails, $changed, false],
+            'the other is half way, success' => [$moved, $succeeds, $done, true],
+        ] as $case => [$other, $status, $says, $isWritten]) {
             $this->somebodysResolver("nameserver 10.0.0.1\n");
-            $said = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" != mv ] || { ' . $other . '; }; ' . $mv . '; }; router_configure_test_resolver; echo "status=$?"');
+            $said = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" != mv ] || { ' . $other . '; [ "$2" != -n ] || return ' . $status . '; }; "$@"; }; router_configure_test_resolver; echo "status=$?"');
 
-            // Some say themselves, before that, that they replaced nothing.
-            [$warned, $status] = array_slice($said, -2);
-            self::assertStringStartsWith("WARN Could not move {$test} aside, so it is left as it is.", $warned);
-            self::assertSame('status=1', $status);
-            self::assertSame(["nameserver 127.0.0.1\nport 5553\n", "nameserver 10.0.0.1\n"], [file_get_contents($test), file_get_contents($kept)]);
+            self::assertSame($says, array_slice($said, -2), $case);
+            self::assertSame("nameserver 10.0.0.1\n", file_get_contents($kept), $case);
+            self::assertSame($isWritten ? "nameserver 127.0.0.1\nport 5553\n" : null, is_file($test) ? file_get_contents($test) : null, $case);
             unlink($kept);
         }
     }
@@ -248,6 +261,15 @@ final class TheTestResolverIsSetUpOnMacosAndWindowsTest extends TestCase
             self::assertSame("nameserver 10.0.0.1\n", file_get_contents($this->tmp . '/etc/resolver/test'));
             self::assertFileDoesNotExist($this->tmp . '/etc/resolver-test.before-semitexa');
         }
+
+        // A link that leads nowhere is there all the same, also when an mv that did nothing says it did.
+        unlink($this->tmp . '/etc/resolver/test');
+        symlink($this->tmp . '/nowhere', $this->tmp . '/etc/resolver/test');
+        $link = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = mv ] || "$@"; }; router_configure_test_resolver; echo "status=$?"');
+        self::assertStringContainsString('aside, so it is left as it is.', $link[3] ?? '');
+        self::assertSame($this->tmp . '/nowhere', readlink($this->tmp . '/etc/resolver/test'));
+        unlink($this->tmp . '/etc/resolver/test');
+        $this->somebodysResolver("nameserver 10.0.0.1\n");
 
         // Written in part: the rest of it goes, and what was there is back.
         $part = $this->shell(self::ASKED . 'ANSWER=y; sudo() { [ "$1" = tee ] && { echo nameserver > "$2"; return 1; }; "$@"; }; router_configure_test_resolver; echo "status=$?"');

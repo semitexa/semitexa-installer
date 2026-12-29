@@ -100,7 +100,7 @@ final class ARouterThatDidNotStartIsSaidTest extends TestCase
             $this->shell('MODE=hosts; ' . $add),
         );
         self::assertSame(
-            ['entry shop.test', 'compose up -d dns proxy', 'Bind for 127.0.0.1:80 failed: port is already allocated', self::NOT_STARTED, 'WARN shop.test is registered. It answers once the shared router runs and this computer sends .test names to it; what stands in the way is said above.', 'exit=1'],
+            ['entry shop.test', 'compose up -d dns proxy', 'Bind for 127.0.0.1:80 failed: port is already allocated', self::NOT_STARTED, 'WARN shop.test is registered. It answers once the shared router runs and this computer sends .test names to it; what failed is said above.', 'exit=1'],
             $this->shell('UP=1; ' . $add),
         );
     }
