@@ -130,11 +130,13 @@ final class PageCheckLauncherTest extends TestCase
     #[DataProvider('accounts')]
     public function test_only_the_caller_s_whole_account_is_passed_on(array $caller, string $expected): void
     {
-        self::assertSame(1, preg_match('/^            \(\n                _vaccount=""\n.*?^            \) > /ms', $this->bin(), $block));
+        self::assertSame(1, preg_match('/^env_export_with_account\(\) \{\n.*?^\}\n/ms', $this->bin(), $account));
+        self::assertSame(1, preg_match('/^            \(\n                env_export_with_account\n.*?^            \) > /ms', $this->bin(), $block));
         $sh = implode("\n", [
             'env_export_compose_context() { export CMS_E2E_EMAIL=file@site.test CMS_E2E_PASSWORD=\'${NOT_EXPANDED}\'; }',
             'fake_compose() { _by=""; for a in "$@"; do case "$a" in CMS_*) _by="$_by $a" ;; esac; case "$a" in *S3cret*) echo "on the command line" ;; esac; done; echo "by name:$_by"; [ -z "$_by" ] || echo "$CMS_E2E_EMAIL $CMS_E2E_PASSWORD"; }',
             '_vcompose=fake_compose; _voverlays=""; _vurls_ok=""; _vpages=/a; _vrun=1; _vpcfg=c',
+            $account[0],
             substr($block[0], 0, -strlen(' > ')),
         ]);
         $env = implode(' ', array_map(static fn (string $k, string $v): string => escapeshellarg("{$k}={$v}"), array_keys($caller), $caller));
