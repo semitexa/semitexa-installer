@@ -2519,11 +2519,11 @@ port 5553'
         warn ".test names do not resolve on this Mac until $ROUTER_MACOS_RESOLVER exists: $_rmr_by_hand"
         return 1
     fi
-    # Only while there is none (set -C, a link counts): another tool may have written
-    # it since the question, or while sudo asked for a password. That one is shown,
-    # and the question is another one then (tk-installer-mac-resolver-made-over-one-written-meanwhile).
-    if sudo mkdir -p "$(dirname "$ROUTER_MACOS_RESOLVER")" \
-        && printf '%s\n' "$_rmr_want" | sudo sh -c 'set -C; { cat > "$1"; } 2>/dev/null' sh "$ROUTER_MACOS_RESOLVER"; then
+    # Another tool may have written it since the question, or while sudo asked for a
+    # password. That one is shown, and the question is another one then
+    # (tk-installer-mac-resolver-made-over-one-written-meanwhile).
+    if sudo mkdir -p -m 755 "$(dirname "$ROUTER_MACOS_RESOLVER")" \
+        && router_write_macos_resolver; then
         success "Created $ROUTER_MACOS_RESOLVER: .test names resolve through the shared router."
         return 0
     fi
@@ -2536,6 +2536,15 @@ port 5553'
     fi
     warn "Could not create $ROUTER_MACOS_RESOLVER: .test names do not resolve on this Mac. Create it by hand: $_rmr_by_hand"
     return 1
+}
+
+# Whole or not at all, and only while there is none: written beside the directory,
+# then linked in, and link refuses whatever is there, a link and a directory too. So a file that is
+# there after a refusal is never ours in part, whatever it says: Valet's begins as
+# ours does (review, installer#167).
+router_write_macos_resolver() {
+    printf '%s\n' "$_rmr_want" | sudo sh -c 'umask 022; { cat > "$2" && link "$2" "$1"; } 2>/dev/null; s=$?; rm -f "$2"; exit $s' \
+        sh "$ROUTER_MACOS_RESOLVER" "$(dirname "$ROUTER_MACOS_RESOLVER")-$(basename "$ROUTER_MACOS_RESOLVER").semitexa-$$"
 }
 
 # The same where the file is there already. Kept beside the directory, not in
@@ -2610,14 +2619,18 @@ router_move_macos_resolver() {
         fi
         return 1
     fi
-    if printf 'nameserver 127.0.0.1\nport 5553\n' | sudo tee "$ROUTER_MACOS_RESOLVER" >/dev/null; then
+    if router_write_macos_resolver || [ "$(cat "$ROUTER_MACOS_RESOLVER" 2>/dev/null)" = "$_rmr_want" ]; then
         success "Replaced $ROUTER_MACOS_RESOLVER: .test names resolve through the shared router. What it said is in $_rmr_kept."
         return 0
     fi
-    if sudo rm -f "$ROUTER_MACOS_RESOLVER" && sudo mv "$_rmr_kept" "$ROUTER_MACOS_RESOLVER"; then
+    if [ -e "$ROUTER_MACOS_RESOLVER" ] || [ -L "$ROUTER_MACOS_RESOLVER" ]; then
+        warn "Something else has written $ROUTER_MACOS_RESOLVER meanwhile, so it is left as it is. What it said before is in $_rmr_kept. Run this again."
+        return 1
+    fi
+    if sudo mv -n "$_rmr_kept" "$ROUTER_MACOS_RESOLVER" && [ ! -e "$_rmr_kept" ] && [ ! -L "$_rmr_kept" ]; then
         warn "Could not write $ROUTER_MACOS_RESOLVER, so it is put back as it was. To replace it by hand: $_rmr_by_hand"
     else
-        warn "Could not write $ROUTER_MACOS_RESOLVER, and could not put it back: what it said is in $_rmr_kept. To put it back: sudo mv $_rmr_kept $ROUTER_MACOS_RESOLVER"
+        warn "Could not write $ROUTER_MACOS_RESOLVER, and could not put it back: what it said is in $_rmr_kept. To put it back: sudo mv -n $_rmr_kept $ROUTER_MACOS_RESOLVER"
     fi
     return 1
 }
