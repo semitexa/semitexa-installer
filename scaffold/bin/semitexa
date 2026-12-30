@@ -4388,6 +4388,7 @@ cmd_list() {
     printf "  %-32s %s\n" "lint:skin-tokens"        "Regression guard for the canonical skin token format (skin.json + tokens.css)"
     printf "  %-32s %s\n" "test:run [-- phpunit-args]" "Run PHPUnit then E2E (Playwright) inside Docker (APP_ENV=dev)"
     printf "  %-32s %s\n" "test:run <path>.spec.ts..." "Run only the named E2E spec(s), on the E2E phase's own app"
+    printf "  %-32s %s\n" "preview:snapshots"      "Pictures of a change's pages before and after it, what differs marked"
     printf "  %-32s %s\n" "mcp"                   "MCP server on stdio for a coding agent (dev only)"
     printf "  %-32s %s\n" "mcp:config"            "Print how to connect Claude Code, Cursor or Claude Desktop to it"
     printf "  %-32s %s\n" "self-test"             "Verify setup"
@@ -6376,6 +6377,20 @@ test_compose_overlays() {
     printf '%s' "$_tco"
 }
 
+# For a browser that may have to sign in: what compose reads, and in _vaccount whether the
+# caller has an account of its own. That one, whole, wins over .env's; without one the
+# service's env_file gives .env's as Compose reads it, which the export does not (review, installer#161).
+env_export_with_account() {
+    _vaccount=""
+    [ -z "${CMS_E2E_EMAIL:-}" ] || [ -z "${CMS_E2E_PASSWORD:-}" ] || _vaccount=1
+    _vemail="${CMS_E2E_EMAIL:-}"
+    _vpassword="${CMS_E2E_PASSWORD:-}"
+    env_export_compose_context
+    if [ -n "$_vaccount" ]; then
+        export CMS_E2E_EMAIL="$_vemail" CMS_E2E_PASSWORD="$_vpassword"
+    fi
+}
+
 # ai:verify runs inside the app, which has no browser and no Docker, so a
 # changed Playwright spec was read by no check. The specs the plan names
 # (ai:verify --list-e2e) run here first, on the host, in the e2e-runner — and
@@ -6555,16 +6570,7 @@ cmd_ai_verify() {
             info "Opening the changed pages in light and dark on the host" >&2
             _vpages_run=0
             (
-                _vaccount=""
-                [ -z "${CMS_E2E_EMAIL:-}" ] || [ -z "${CMS_E2E_PASSWORD:-}" ] || _vaccount=1
-                _vemail="${CMS_E2E_EMAIL:-}"
-                _vpassword="${CMS_E2E_PASSWORD:-}"
-                env_export_compose_context
-                # The caller's own account, whole, wins over .env's; without one the service's env_file
-                # gives .env's as Compose reads it, which the export above does not (review, installer#161).
-                if [ -n "$_vaccount" ]; then
-                    export CMS_E2E_EMAIL="$_vemail" CMS_E2E_PASSWORD="$_vpassword"
-                fi
+                env_export_with_account
                 # shellcheck disable=SC2086
                 # The URLs the page list was planned for, not a second read of them: a setting changed
                 # between the two would open another tenant than the one planned (review, installer#160).
@@ -6592,6 +6598,96 @@ cmd_ai_verify() {
     else
         cmd_proxy ai:verify "$@"
     fi
+}
+
+preview_snapshots_usage() {
+    cat <<'USAGE'
+Usage: bin/semitexa preview:snapshots [--before[=<address>]] [--after[=<address>]] [--page=<page>]... [--name=<name>]
+
+Takes a picture of each page in light and dark on both sides of a change, and marks what differs.
+
+  --before[=<address>]  the site without the change, http://old:9502; without an address, the one that runs here
+  --after[=<address>]   the site with the change. One side can be taken today and the other one later
+  --page=<page>         /prices, or shop.example/prices for a page of one tenant; may be repeated. With none:
+                        the pages ai:verify opens for this change, or for --after alone those taken before
+  --name=<name>         what to call the change: letters, digits, dots and dashes (default: change)
+  --git-ref=, --files=  which change it is, said as to ai:verify
+
+The addresses are opened from the app's container network. A page behind a sign-in is opened as CMS_E2E_EMAIL.
+The pictures are in var/run/preview-snapshots/<name>/, and index.json there names them and what differs.
+USAGE
+}
+
+# Pictures for a person who is asked to accept a change (tk-preview-visual-snapshots): the pages are opened by the
+# e2e-runner with the page check's spec for it (semitexa/dev, resources/page-check/snapshots.spec.ts). Only what is
+# running already is opened, one side after the other: a tenant's host leads to one server in one browser.
+cmd_preview_snapshots() {
+    _sbefore='' _safter='' _sbefore_at='' _safter_at='' _sname=change _spages=''
+    _scfg="vendor/semitexa/dev/resources/page-check/snapshots.config.ts"
+    # What is ai:verify's stays in "$@".
+    _sleft=$#
+    while [ "$_sleft" -gt 0 ]; do
+        _sleft=$((_sleft - 1))
+        _sarg="$1"
+        shift
+        case "$_sarg" in
+            --before) _sbefore=1 ;;
+            --before=http://?*|--before=https://?*) _sbefore=1; _sbefore_at="${_sarg#*=}" ;;
+            --after) _safter=1 ;;
+            --after=http://?*|--after=https://?*) _safter=1; _safter_at="${_sarg#*=}" ;;
+            --page=/*) _spages="$_spages${_sarg#--page=}
+" ;;
+            --page=?*/*) _sarg="${_sarg#--page=}"; _spages="$_spages/${_sarg#*/}	${_sarg%%/*}
+" ;;
+            --name=*) _sname="${_sarg#--name=}" ;;
+            --git-ref=?*|--files=?*|--dirty) set -- "$@" "$_sarg" ;;
+            *) error "preview:snapshots does not know '$_sarg'."; preview_snapshots_usage >&2; return 2 ;;
+        esac
+    done
+    case "$_sname" in ''|.*|*[!A-Za-z0-9.-]*) error "A name is letters, digits, dots and dashes, and starts with no dot: '$_sname' is none."; return 2 ;; esac
+    if [ -z "$_sbefore$_safter" ]; then
+        error "Say which side to take: --before, --after, or both."
+        preview_snapshots_usage >&2
+        return 2
+    fi
+    if [ ! -f "$PROJECT_ROOT/$_scfg" ]; then
+        error "This semitexa/dev takes no pictures of a change ($_scfg is missing)."
+        return 1
+    fi
+    if ! has_compose || ! is_app_running; then
+        error "The app is not running, and the browser works in its network: bin/semitexa server:start, then run this again."
+        return 1
+    fi
+    _sdir="var/run/preview-snapshots/$_sname"
+    if [ -z "$_spages" ] && { [ -n "$_sbefore" ] || [ $# -gt 0 ]; }; then
+        _spages="$(cmd_ai_verify "$@" --list-pages)" || { error "Asking the app which pages show this change failed."; return 1; }
+        if [ -z "$_spages" ]; then
+            error "No page with an address of its own shows this change. Name the pages: --page=/prices"
+            return 1
+        fi
+    elif [ -z "$_spages" ] && [ ! -f "$PROJECT_ROOT/$_sdir/index.json" ]; then
+        error "Nothing was taken before as '$_sname', so there are no pages to take again. Name them: --page=/prices"
+        return 1
+    fi
+    # Another change's pictures, or this one's from last time, are not what these are compared with.
+    [ -z "$_sbefore" ] || rm -rf "${PROJECT_ROOT:?}/$_sdir"
+    mkdir -p "$PROJECT_ROOT/$_sdir" || return 1
+    _src=0
+    for _sside in ${_sbefore:+before} ${_safter:+after}; do
+        _sat="$_sbefore_at"
+        [ "$_sside" = before ] || _sat="$_safter_at"
+        (
+            env_export_with_account
+            # The overlays are options, one word each.
+            # shellcheck disable=SC2046,SC2086
+            $(compose_bin) $(test_compose_overlays) run --rm --no-deps -T \
+                -e SNAPSHOT_SIDE="$_sside" -e SNAPSHOT_URL="$_sat" -e SNAPSHOT_PAGES="$_spages" -e SNAPSHOT_OUT="/var/www/html/$_sdir" \
+                ${_vaccount:+-e CMS_E2E_EMAIL -e CMS_E2E_PASSWORD} \
+                e2e-runner npx --no-install playwright test --config="$_scfg"
+        ) < /dev/null || _src=$?
+    done
+    info "The pictures: $_sdir/index.json"
+    return "$_src"
 }
 
 cmd_proxy() {
@@ -6695,6 +6791,7 @@ if [ "$COMMAND" != "test:run" ]; then
                         printf 'Usage: bin/semitexa %s [options]\n' "$COMMAND"
                         cmd_list --shell-only
                         ;;
+                    preview:snapshots) preview_snapshots_usage ;;
                     *) cmd_information vendor/bin/semitexa "$COMMAND" "$@" ;;
                 esac
                 exit $?
@@ -6729,6 +6826,7 @@ case "$COMMAND" in
     demo:install)    cmd_demo_install "$@" ;;
     test:run)        cmd_test_run "$@" ;;
     ai:verify)       cmd_ai_verify "$@" ;;
+    preview:snapshots) cmd_preview_snapshots "$@" ;;
     --help|-h)       cmd_list --shell-only ;;
     --version|-V)    cmd_information vendor/bin/semitexa --version ;;
     help)           if [ $# -eq 0 ]; then cmd_list --shell-only; else cmd_information vendor/bin/semitexa help "$@"; fi ;;
