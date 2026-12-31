@@ -720,7 +720,9 @@ run_beside_app() {
     _rba_no_pull=''
     if ! images_built_here; then
         _rba_no_pull='--pull never'
-        command_image_is_here || command_image_or_refuse || return 1
+        # Under the name the files give it, an override's too. Without an image of
+        # its own the site runs from this very one.
+        ! site_has_its_own_image || command_image_or_refuse || return 1
     fi
     _rba_label="semitexa.command=$(date +%s)-$$"
     _rba_since="$(date +%s)"

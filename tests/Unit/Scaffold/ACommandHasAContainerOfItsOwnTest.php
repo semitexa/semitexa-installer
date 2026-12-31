@@ -44,7 +44,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
                     case "$HTTP_MEMORY_LIMIT$HTTP_CPUS$WORKER_MEMORY_LIMIT$WORKER_CPUS$ANYWAY" in *[1-9]*) ;; *) NOT_TAKEN= ;; esac
                     [ -z "$NOT_TAKEN" ] || { echo "$NOT_TAKEN" >&2; exit 1; }
                     exit 0 ;;
-                *' image inspect '*) [ -z "$NO_IMAGE" ] || exit 1 ;;
+                *' image inspect '*) [ -z "$NO_IMAGE" ] || exit 1; case " $* " in *" ${MISSING:-none} "*) exit 1 ;; esac ;;
                 *' events '*) printf '%s' "$OOM" ;;
                 *' config --images '*) echo shop-app ;;
                 *' config --services '*) printf '%s\n' ${SERVICES:-redis app worker}; exit 0 ;;
@@ -210,6 +210,13 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         [$exit, , $said, $calls] = $this->launcher('orm:status', $env, ['NO_IMAGE' => '1']);
         self::assertSame(1, $exit);
         self::assertStringContainsString('SEMITEXA_IMAGE_BUILD=off and the image of commands is not on this host: shop-app.', $said);
+        self::assertStringNotContainsString(' run ', $calls);
+
+        // The override names it, and the one it would have had is here.
+        file_put_contents($this->tmp . '/config', "name: shop\nservices:\n  app:\n    build:\n      context: .\n    image: shop/tools:3\n");
+        [$exit, , $said, $calls] = $this->launcher('orm:status', $env, ['CONFIG' => $this->tmp . '/config', 'MISSING' => 'shop/tools:3']);
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('the image of commands is not on this host: shop/tools:3.', $said);
         self::assertStringNotContainsString(' run ', $calls);
 
         [$exit, , , $calls] = $this->launcher('orm:status', $env);
