@@ -106,7 +106,7 @@ final class TheSiteStartsNoProgramTest extends TestCase
     public function the_functions_of_php_are_switched_off_in_the_image_of_the_site_alone(): void
     {
         $settings = parse_ini_file($this->tmp . '/parts/usr/local/etc/php/conf.d/zz-semitexa-site.ini');
-        self::assertSame(['disable_functions' => 'exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl'], $settings);
+        self::assertSame(['disable_functions' => 'exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl', 'opcache.jit' => 'disable'], $settings);
 
         self::assertSame(1, preg_match('/^FROM cli AS http-parts\n(.*?)^FROM php:\S+ AS http\n(.*?)^FROM cli$/ms', self::dockerfile(), $m));
         self::assertStringContainsString('zz-semitexa-site.ini', $m[1]);
@@ -165,6 +165,43 @@ final class TheSiteStartsNoProgramTest extends TestCase
 
         self::assertSame([0, "NATIVE 11\n"], $this->sh($php), 'without the library of the site it is loaded');
         self::assertSame([0, "11\n"], $this->sh($this->withTheLibrary() . $php));
+    }
+
+    /** How a library that is changed in place gets to run. */
+    #[Test]
+    public function memory_that_was_written_is_not_made_one_to_be_run_in_a_worker(): void
+    {
+        // Named as php is: the library leaves other programs alone.
+        file_put_contents($this->tmp . '/memory.c', <<<'C'
+            #include "site-guard.c"
+            #include <sys/wait.h>
+            static void ask(const char *who)
+            {
+                long size = sysconf(_SC_PAGESIZE);
+                void *page = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                int read_only = mprotect(page, size, PROT_READ), run = mprotect(page, size, PROT_READ | PROT_EXEC);
+                int why = errno;
+                long key = syscall(__NR_pkey_mprotect, page, size, PROT_READ | PROT_EXEC, -1);
+                void *compiled = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                printf("%s: read %d run %d%s key %ld compiled %d\n", who, read_only, run, run != 0 && why == EPERM ? " refused" : "", key, compiled != MAP_FAILED);
+                fflush(stdout);
+            }
+            int main(void)
+            {
+                ask("server");
+                if (fork() == 0) {
+                    ask("worker");
+                    return 0;
+                }
+                return wait(NULL) == -1;
+            }
+            C);
+        self::assertSame([0, ''], $this->sh(sprintf('gcc -o %1$s/php-memory %1$s/memory.c', escapeshellarg($this->tmp))));
+
+        self::assertSame(
+            [0, "server: read 0 run 0 key 0 compiled 1\nworker: read 0 run -1 refused key -1 compiled 1\n"],
+            $this->sh(escapeshellarg($this->tmp . '/php-memory')),
+        );
     }
 
     /** What the container has mounted for writing is read from the kernel's list, which writes a space as \040. */

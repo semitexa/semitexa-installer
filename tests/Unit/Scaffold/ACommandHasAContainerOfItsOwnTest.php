@@ -436,12 +436,17 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         chmod($this->tmp . '/app/var/cache', 0o2775);
         chmod($this->tmp . '/app', 0o755);
 
-        [$exit, , $said] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        $before = umask(0o077);
+        try {
+            [$exit, , $said] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        } finally {
+            umask($before);
+        }
 
         self::assertSame(0, $exit, $said);
-        self::assertSame(0o020, (int) fileperms($this->tmp . '/app/var/cache/site') & 0o020);
-        self::assertDirectoryIsWritable($this->tmp . '/app/public');
-        self::assertSame(0o700, (int) fileperms($this->tmp . '/app/public') & 0o720, 'and only by its owner where the parent is not');
+        // verify:accept-test-change the whole mode is compared now, public's too, so assertDirectoryIsWritable() has nothing to add
+        self::assertSame(0o770, (int) fileperms($this->tmp . '/app/var/cache/site') & 0o777);
+        self::assertSame(0o700, (int) fileperms($this->tmp . '/app/public') & 0o777, 'and only by its owner where the parent is not');
     }
 
     /** Docker mounts no file over a directory, and by then the old containers were gone. */

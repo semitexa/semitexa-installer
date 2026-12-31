@@ -4629,7 +4629,7 @@ site_places() {
         mkdir "$_sp_path" || return 0
         [ -z "$_sp_owner" ] || chown "$_sp_owner" "$_sp_path"
         # A project the services write in through its group: a umask had taken that from the new one.
-        [ -z "$(find "${_sp_path%/*}" -prune -perm -020)" ] || chmod g+w "$_sp_path"
+        [ -z "$(find "${_sp_path%/*}" -prune -perm -020)" ] || chmod g+rwx "$_sp_path"
     done
 }
 

@@ -209,6 +209,8 @@ RUN mkdir -p /parts/usr/local/lib/php /parts/usr/local/etc/php \
 #   for writing, whichever way it names the file: a command that runs beside the
 #   site can write in the project, and the site sees its processes (Landlock);
 # - a fork loads no library: Pdo\Sqlite::loadExtension() is dl() by another name.
+#   Nor does it make memory it has written one to be run, which is why OPcache's
+#   JIT, if a project turns it on, stays off here.
 # Nothing takes it off again. Forks go on, so the server has its workers. A shell
 # in front of php (`sh -c "...; php server.php"`) is left alone.
 RUN printf '%s\n' \
@@ -291,11 +293,13 @@ RUN printf '%s\n' \
     '{' \
     '    static int done;' \
     '    if (done++) return;' \
-    '    /* A file mapped to be run is a library: dlopen, by whatever name PHP gives it. */' \
+    '    /* A file mapped to be run is a library: dlopen, by whatever name PHP gives it. One that asks to be */' \
+    '    /* changed in place is mapped to be written, and made one to be run after. Compiled expressions (PCRE) */' \
+    '    /* get memory of no file, for both from the start. */' \
     '    struct sock_filter rules[] = {' \
-    '        CALL(nr), WHEN(BPF_JEQ, __NR_mmap, 0, 5),' \
-    '        CALL(args[2]), WHEN(BPF_JSET, PROT_EXEC, 0, 3),' \
-    '        CALL(args[3]), WHEN(BPF_JSET, MAP_ANONYMOUS, 1, 0),' \
+    '        CALL(nr), WHEN(BPF_JEQ, __NR_mprotect, 4, 0), WHEN(BPF_JEQ, __NR_pkey_mprotect, 3, 0), WHEN(BPF_JEQ, __NR_mmap, 0, 5),' \
+    '        CALL(args[3]), WHEN(BPF_JSET, MAP_ANONYMOUS, 3, 0),' \
+    '        CALL(args[2]), WHEN(BPF_JSET, PROT_EXEC, 0, 1),' \
     '        ANSWER(SECCOMP_RET_ERRNO | EPERM), ANSWER(SECCOMP_RET_ALLOW),' \
     '    };' \
     '    if ((places != -1 && syscall(__NR_landlock_restrict_self, places, 0) != 0) || filter(rules, sizeof rules) != 0)' \
@@ -325,7 +329,7 @@ RUN printf '%s\n' \
     > /tmp/site-guard.c \
     && mkdir -p /parts/usr/local/lib/semitexa \
     && gcc -Os -Wall -Wextra -Werror -shared -fPIC -s -o /parts/usr/local/lib/semitexa/site-guard.so /tmp/site-guard.c \
-    && printf 'disable_functions=exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl\n' \
+    && printf 'disable_functions=exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl\nopcache.jit=disable\n' \
         > /parts/usr/local/etc/php/conf.d/zz-semitexa-site.ini
 
 # The same release as `cli`: an extension loads only into the PHP it was built for.
