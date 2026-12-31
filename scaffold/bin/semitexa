@@ -178,7 +178,7 @@ command_limits_export() {
     SEMITEXA_CLI_CPUS="${CLI_CPUS:-0}"
     _cle_unread=''
     case "$SEMITEXA_CLI_CPUS" in
-        *[!0-9.]*) _cle_unread=" CLI_CPUS=$SEMITEXA_CLI_CPUS (0.5, 2)"; SEMITEXA_CLI_CPUS=0 ;;
+        *[!0-9.]*|.|*.*.*) _cle_unread=" CLI_CPUS=$SEMITEXA_CLI_CPUS (0.5, 2)"; SEMITEXA_CLI_CPUS=0 ;;
     esac
     case "$SEMITEXA_CLI_MEMORY" in
         *%)
@@ -201,8 +201,16 @@ command_limits_export() {
                     ;;
             esac
             ;;
-        [0-9]*) ;;
-        *) _cle_unread="$_cle_unread CLI_MEMORY_LIMIT=$SEMITEXA_CLI_MEMORY (512m, 2g, 75%)"; SEMITEXA_CLI_MEMORY=0 ;;
+        *)
+            # What Docker reads: 512m, 1.5g, 512MiB.
+            _cle_number="${SEMITEXA_CLI_MEMORY%%[!0-9.]*}"
+            _cle_unit="${SEMITEXA_CLI_MEMORY#"$_cle_number"}"
+            case "$_cle_number" in ''|.*|*.|*.*.*) _cle_unit=x ;; esac
+            case "$_cle_unit" in
+                ''|[bB]|[kKmMgGtT]|[kKmMgGtT][bB]|[kKmMgGtT][iI][bB]) ;;
+                *) _cle_unread="$_cle_unread CLI_MEMORY_LIMIT=$SEMITEXA_CLI_MEMORY (512m, 2g, 75%)"; SEMITEXA_CLI_MEMORY=0 ;;
+            esac
+            ;;
     esac
     export SEMITEXA_CLI_MEMORY SEMITEXA_CLI_CPUS
     unset SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
@@ -655,31 +663,42 @@ up_reads_the_files() {
 # service that has some, with nothing to do in it. The rules are Docker's own (no
 # more processors than there are, no limit under a reservation), and a list of
 # them here would never be whole. A site that does not run has nothing to lose.
+#
+# Only what is taken without the limits is refused for them. The rest (an address
+# the running worker has, a site that starts over just then) stopped no restart
+# before, and does not now.
 docker_takes_the_limits() {
     is_app_running && [ -n "$APP_CONTAINER" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 0
-    _dtl_files="$(compose_args)"
-    _dtl_pull=''
-    images_built_here || _dtl_pull='--pull never'
-    for _dtl_of in 'HTTP app docker-compose.yml' 'WORKER worker docker-compose.worker.yml'; do
-        # shellcheck disable=SC2086 # three words
+    # `run` starts a service whose profile is off, and builds its image.
+    _dtl_services=" $(run_compose config --services 2>/dev/null | tr '\n' ' ')"
+    for _dtl_of in 'HTTP app' 'WORKER worker'; do
+        # shellcheck disable=SC2086 # two words
         set -- $_dtl_of
         case "$(env_val "$1_MEMORY_LIMIT" "")$(env_val "$1_CPUS" "")" in ''|0|00) continue ;; esac
-        case " ${_dtl_files:=-f docker-compose.yml} " in *" $3 "*) ;; *) continue ;; esac
-        _dtl_said="$(
-            exec 2>&1 < /dev/null
-            env_export_compose_context
-            # Beside the site, as a command is: it has the addresses.
-            [ "$2" != app ] || _dtl_files="$_dtl_files -f docker-compose.command.yml"
-            export SEMITEXA_APP_CONTAINER="$APP_CONTAINER"
-            # shellcheck disable=SC2086
-            $_compose $_dtl_files run --rm --no-deps -T $_dtl_pull --entrypoint true "$2"
-        )" && continue
-        # A site that fails and starts over again may have gone meanwhile.
-        is_app_running || return 0
+        case "$_dtl_services" in *" $2 "*) ;; *) continue ;; esac
+        docker_takes_the_service "$2" >/dev/null && continue
+        docker_takes_the_service "$2" without_limits >/dev/null || continue
+        _dtl_said="$(docker_takes_the_service "$2")" && continue
         error "Nothing was stopped: Docker does not take the $2 with its limits ($1_MEMORY_LIMIT and $1_CPUS in .env, and what docker-compose.override.yml gives it)."
         printf '%s\n' "$_dtl_said" >&2
         return 1
     done
+}
+
+docker_takes_the_service() {
+    (
+        exec 2>&1 < /dev/null
+        env_export_compose_context
+        [ -z "${2:-}" ] || container_limits_aside
+        _dts_files="$(compose_args)"
+        # Beside the site, as a command is: it has the addresses.
+        [ "$1" != app ] || _dts_files="${_dts_files:--f docker-compose.yml} -f docker-compose.command.yml"
+        export SEMITEXA_APP_CONTAINER="$APP_CONTAINER"
+        _dts_pull=''
+        images_built_here || _dts_pull='--pull never'
+        # shellcheck disable=SC2086
+        $_compose $_dts_files run --rm --no-deps -T $_dts_pull --entrypoint true "$1"
+    )
 }
 
 # run_compose for what runs a command from the app service: the full image, and

@@ -36,12 +36,18 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
                 ' info '*) [ -z "$DOCKER_MEMORY" ] || printf '%s ["name=seccomp"]\n' "$DOCKER_MEMORY" ;;
                 *' ps -q app '*) echo 0123456789abcdef ;;
                 *' ps '*) env | grep '^HTTP_\|^WORKER_[MC]' | sort > "$CALLS.ps"; [ -z "$PS_FAILS" ] || { echo "$PS_FAILS" >&2; exit 1; }
-                    if [ -n "$GONE" ] && [ -e "$CALLS.probe" ]; then echo 'restarting 0123456789abcdef'; else echo 'running 0123456789abcdef'; fi ;;
+                    echo "${STATE:-running} 0123456789abcdef" ;;
                 *' down '*) env | grep '^HTTP_\|^WORKER_[MC]\|^COMPOSE_PROJECT' | sort > "$CALLS.down" ;;
-                *' --entrypoint true '*) env > "$CALLS.probe"; [ -z "$NOT_TAKEN" ] || { echo "$NOT_TAKEN" >&2; exit 1; }; exit 0 ;;
+                *' --entrypoint true '*)
+                    [ -z "$ONLY_ONCE" ] || [ ! -e "$CALLS.probe" ] || NOT_TAKEN=
+                    env > "$CALLS.probe"
+                    case "$HTTP_MEMORY_LIMIT$HTTP_CPUS$WORKER_MEMORY_LIMIT$WORKER_CPUS$ANYWAY" in *[1-9]*) ;; *) NOT_TAKEN= ;; esac
+                    [ -z "$NOT_TAKEN" ] || { echo "$NOT_TAKEN" >&2; exit 1; }
+                    exit 0 ;;
                 *' image inspect '*) [ -z "$NO_IMAGE" ] || exit 1 ;;
                 *' events '*) printf '%s' "$OOM" ;;
                 *' config --images '*) echo shop-app ;;
+                *' config --services '*) printf '%s\n' ${SERVICES:-redis app worker}; exit 0 ;;
                 *' config '*) [ -z "$UNREADABLE" ] || { echo "$UNREADABLE" >&2; exit 1; } ;;
             esac
             case " $* " in
@@ -169,7 +175,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
             self::assertSame(0, $exit, $env);
             self::assertMatchesRegularExpression('/ -f docker-compose\.override\.yml .*-f docker-compose\.command-limits\.yml run /', $calls, $env);
         }
-        self::assertStringContainsString("\n    deploy:\n      resources:\n        limits: !reset null\n        reservations:\n          memory: !reset null\n    mem_reservation: !reset null\n", (string) file_get_contents($this->tmp . '/app/docker-compose.command-limits.yml'));
+        self::assertStringContainsString("\n    deploy:\n      resources:\n        limits: !reset null\n        reservations:\n          memory: !reset null\n    mem_reservation: !reset null\n    cpu_quota: !reset null\n    cpu_period: !reset null\n", (string) file_get_contents($this->tmp . '/app/docker-compose.command-limits.yml'));
 
         [, , , $calls] = $this->launcher('install', "CLI_CPUS=2\n");
         self::assertMatchesRegularExpression('/ -f docker-compose\.command-limits\.yml run .* composer install /', $calls);
@@ -259,6 +265,11 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         yield 'an amount' => ['2g', '2g', false];
         yield 'an amount in full' => ['512MiB', '512MiB', false];
         yield 'a word' => ['lots', '', true];
+        yield 'an amount with a point' => ['1.5g', '1.5g', false];
+        yield 'no unit of Docker' => ['2x', '', true];
+        yield 'two points' => ['1.2.3g', '', true];
+        yield 'a unit alone' => ['g', '', true];
+        yield 'a point and a unit' => ['.g', '', true];
     }
 
     /** Compose takes an amount only, so a share becomes one here. */
@@ -273,9 +284,11 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         self::assertContains('SEMITEXA_CLI_MEMORY=' . $limit, $this->environment());
         self::assertSame($refused ? 1 : 0, substr_count($said, "Not a limit, so commands run without it: CLI_MEMORY_LIMIT={$setting} ("), $said);
 
-        [, , $said] = $this->launcher('orm:status', "CLI_CPUS=0,5\nCLI_MEMORY_LIMIT={$setting}\n");
-        self::assertContains('SEMITEXA_CLI_CPUS=0', $this->environment());
-        self::assertStringContainsString('without it: CLI_CPUS=0,5 (0.5, 2)', $said);
+        foreach (['0,5', '1.2.3', '.'] as $cpus) {
+            [, , $said] = $this->launcher('orm:status', "CLI_CPUS={$cpus}\nCLI_MEMORY_LIMIT={$setting}\n");
+            self::assertContains('SEMITEXA_CLI_CPUS=0', $this->environment());
+            self::assertStringContainsString("without it: CLI_CPUS={$cpus} (0.5, 2)", $said);
+        }
     }
 
     /** Docker Desktop has a machine of its own, and DOCKER_HOST another one: a share of this one could be more than all of that. */
@@ -333,23 +346,39 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
     public function a_restart_asks_docker_for_the_limits_before_it_stops_anything(): void
     {
         $refusal = 'range of CPUs is from 0.01 to 2.00, as there are only 2 CPUs available';
-        foreach (['HTTP_CPUS=64' => ['app', ' -f docker-compose.command.yml'], 'WORKER_CPUS=64' => ['worker', '']] as $limit => [$service, $beside]) {
+        foreach (['HTTP_CPUS=64' => ['app', 'command'], 'WORKER_CPUS=64' => ['worker', 'redis']] as $limit => [$service, $lastFile]) {
             [$exit, $out, $said, $calls] = $this->launcher('server:restart', $limit . "\n", ['NOT_TAKEN' => $refusal]);
 
             self::assertSame(1, $exit, $limit);
             self::assertStringContainsString("Nothing was stopped: Docker does not take the {$service} with its limits", $out . $said);
             self::assertStringContainsString($refusal, $said, 'in the words of Docker');
-            self::assertMatchesRegularExpression('/' . preg_quote($beside, '/') . ' run --rm --no-deps -T --entrypoint true ' . $service . '$/m', $calls);
-            self::assertContains($limit, file($this->tmp . '/calls.probe', FILE_IGNORE_NEW_LINES) ?: [], 'with the limit it is about');
+            self::assertMatchesRegularExpression('/ -f docker-compose\.' . $lastFile . '\.yml run --rm --no-deps -T --entrypoint true ' . $service . '$/m', $calls);
+            $environment = file($this->tmp . '/calls.probe', FILE_IGNORE_NEW_LINES) ?: [];
+            self::assertContains($limit, $environment, 'with the limit it is about');
+            self::assertContains('SEMITEXA_APP_CONTAINER=0123456789abcdef', $environment, 'docker-compose.command.yml asks for it');
             self::assertStringNotContainsString(' down ', $calls);
+            self::assertMatchesRegularExpression('/ build( .*)?\n(.*\n)*.*--entrypoint true/', $calls, 'with the image it will have');
         }
 
-        [$exit, , , $calls] = $this->launcher('server:restart', "HTTP_CPUS=64\n", ['NOT_TAKEN' => 'cannot join a container that is not running', 'GONE' => '1']);
-        self::assertStringContainsString(' down ', $calls, 'a site that fails and starts over again had gone meanwhile');
+        // Refused without the limits too: the running worker has the address, the
+        // site is just starting over. And refused once: it had been.
+        foreach ([['ANYWAY' => '1'], ['ONLY_ONCE' => '1']] as $case) {
+            [, , , $calls] = $this->launcher('server:restart', "HTTP_CPUS=64\nWORKER_CPUS=64\n", ['NOT_TAKEN' => 'Address already in use'] + $case);
+            self::assertMatchesRegularExpression('/--entrypoint true worker\n(.*\n)*.* down /', $calls, 'both asked, then stopped');
+        }
 
-        [, , , $calls] = $this->launcher('server:restart', "CLI_CPUS=64\nHTTP_CPUS=0\n", ['NOT_TAKEN' => $refusal]);
-        self::assertStringContainsString(' down ', $calls);
-        self::assertStringNotContainsString('--entrypoint true', $calls, 'without a limit of theirs nothing is asked: as before');
+        foreach ([
+            'without a limit of theirs' => ["CLI_CPUS=64\nHTTP_CPUS=0\n", []],
+            'a worker that is switched off' => ["WORKER_CPUS=64\n", ['SERVICES' => 'redis app']],
+            'a site that does not run' => ["HTTP_CPUS=64\n", ['STATE' => 'exited']],
+        ] as $case => [$env, $with]) {
+            [, , , $calls] = $this->launcher('server:restart', $env, ['NOT_TAKEN' => $refusal] + $with);
+            self::assertStringContainsString(' down ', $calls, $case);
+            self::assertStringNotContainsString('--entrypoint true', $calls, $case . ': nothing is asked, as before');
+        }
+
+        [, , , $calls] = $this->launcher('server:restart', "HTTP_CPUS=2\nSEMITEXA_IMAGE_BUILD=off\n");
+        self::assertStringContainsString(' run --rm --no-deps -T --pull never --entrypoint true app', $calls);
 
         [, , , $calls] = $this->launcher('server:restart redis', "HTTP_CPUS=64\n", ['NOT_TAKEN' => $refusal]);
         self::assertStringContainsString(' up ', $calls);

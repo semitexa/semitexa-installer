@@ -261,7 +261,7 @@ final class ImagesBuiltElsewhereTest extends TestCase
         $allLoaded = $this->runShell('proxy_run_one_off_app orm:sync', build: 'off', loaded: ['proj-app', 'mysql:8.4'], noDeps: false);
         self::assertSame(0, $allLoaded['status'], $allLoaded['stderr']);
         self::assertStringContainsString('config --images app', $allLoaded['compose']);
-        self::assertStringContainsString('fake run --rm -T --pull never --label', $allLoaded['compose']);
+        self::assertMatchesRegularExpression('/^fake run --rm -T --pull never --label \S+ --user \d+:\d+ app php /m', $allLoaded['compose']);
 
         $on = $this->runShell('proxy_run_one_off_app routes:list', build: 'on', loaded: []);
         self::assertSame(0, $on['status'], $on['stderr']);

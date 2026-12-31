@@ -2,8 +2,9 @@
 #
 # bin/semitexa loads this file for its commands only, last of all, and only
 # where .env sets one of the two. The limits the project's override gives app are
-# the site's then, and are taken off here, all of them: Compose stops at two that
-# differ, and Docker at a reservation above the limit.
+# the site's then. Those of memory and processor are taken off here: Compose stops
+# at two that differ, and Docker at a reservation above the limit or a quota
+# beside the processors.
 services:
   app:
     deploy:
@@ -12,6 +13,8 @@ services:
         reservations:
           memory: !reset null
     mem_reservation: !reset null
+    cpu_quota: !reset null
+    cpu_period: !reset null
     mem_limit: ${SEMITEXA_CLI_MEMORY:-0}
     memswap_limit: ${SEMITEXA_CLI_MEMORY:-0}
     cpus: ${SEMITEXA_CLI_CPUS:-0}
