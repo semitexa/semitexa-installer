@@ -22,7 +22,11 @@
 # An exact patch, not php:8.4-cli-alpine: a floating tag is pulled once and an
 # image built from it never takes a PHP security release (tk-images-never-take-
 # security-releases). A release that moves this line is what a project rebuilds on.
-FROM php:8.4.28-cli-alpine
+#
+# Two images come out of this file. The stage `cli` is the full one, for
+# commands and the worker, and what a build without a target gives. The stage
+# `http`, at the end, is for the site alone.
+FROM php:8.4.28-cli-alpine AS cli
 
 # Install Composer from official image (multi-stage, no extra dependencies)
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
@@ -177,17 +181,41 @@ RUN printf '%s\n' \
     '</policymap>' \
     > /etc/ImageMagick-7/policy.xml
 
-# A second set of ini files, without imagick, for a site with no semitexa/media:
-# nothing else calls it, and loading it costs each container 5 MB. The line
-# PHP_INI_SCAN_DIR=/usr/local/etc/php/light.d in .env takes this set. An image
-# built from this one that adds an ini to conf.d runs this line again after it.
-RUN mkdir -p /usr/local/etc/php/light.d \
-    && for ini in /usr/local/etc/php/conf.d/*.ini; do \
-        case "$ini" in */docker-php-ext-imagick.ini) ;; *) ln -sf "$ini" /usr/local/etc/php/light.d/ ;; esac; \
-    done
-
 WORKDIR /var/www/html
 
 USER semitexa
 
 CMD ["php", "server.php"]
+
+# The site's image: the same PHP with the extensions built above, less what a
+# request does not use (core's attribute CliOnly and its phpstan rule keep
+# code to that): imagick draws in media:work, pcntl serves commands and the
+# worker, pcov is for tests. An extension a project adds above comes along.
+# No compiler, composer, git, ssh or node: a hole in the site finds no tools.
+FROM cli AS http-parts
+USER root
+RUN mkdir -p /parts/usr/local/lib/php /parts/usr/local/etc/php \
+    && cp -a /usr/local/lib/php/extensions /parts/usr/local/lib/php/ \
+    && cp -a /usr/local/etc/php/conf.d /parts/usr/local/etc/php/ \
+    && for name in imagick pcntl pcov; do \
+        find /parts -name "$name.so" -delete -o -name "*-$name.ini" -delete; \
+    done
+
+# The same release as `cli`: an extension loads only into the PHP it was built for.
+FROM php:8.4.28-cli-alpine AS http
+COPY --from=http-parts /parts/ /
+# The libraries the extensions ask for, read from the files themselves, and
+# the data intl formats every language with (as in `cli`).
+RUN apk add --no-cache icu-data-full \
+        $(scanelf --needed --nobanner --format '%n#p' --recursive /usr/local/lib/php/extensions \
+            | tr ',' '\n' | sort -u \
+            | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }') \
+    && php -r 'exit(extension_loaded("swoole") && extension_loaded("pdo_mysql") && extension_loaded("intl") ? 0 : 1);' \
+    && addgroup -g 1000 -S semitexa \
+    && adduser -u 1000 -S -G semitexa -h /var/www/html semitexa
+WORKDIR /var/www/html
+USER semitexa
+CMD ["php", "server.php"]
+
+# Last, so a build that names no target is the full image, as it always was.
+FROM cli

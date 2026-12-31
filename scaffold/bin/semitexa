@@ -10,8 +10,9 @@
 # Local routing commands (local-router:* and local-domain:*) manage the shared
 # Semitexa workstation router for .test domains.
 #
-# All other commands are proxied into the running "app" container so PHP
-# execution always uses the exact same runtime that powers the framework.
+# Every other command runs in a container of its own, made for it and removed
+# after it: the same PHP and Swoole as the site's, and memory and processor of
+# its own (docker-compose.command.yml, CLI_MEMORY_LIMIT and CLI_CPUS in .env).
 #
 # Compatible with: macOS, Linux, Windows (Git Bash / WSL / MSYS2)
 # Architecture:    AMD64 and ARM64 (Apple Silicon, Raspberry Pi, etc.)
@@ -57,6 +58,8 @@ SCRIPT_DIR="${SCRIPT_DIR%?}"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd && printf x)"
 PROJECT_ROOT="${PROJECT_ROOT%x}"
 PROJECT_ROOT="${PROJECT_ROOT%?}"
+# Set by this script alone, never taken from the caller's environment.
+FOR_A_COMMAND='' SEMITEXA_APP_CONTAINER='' APP_CONTAINER='' COMPOSE_BIN_FOUND=''
 _root_cr="$(printf '\r')"
 case "$PROJECT_ROOT" in
     *"
@@ -163,6 +166,44 @@ docker_is_rootless() {
     [ "$_SEMITEXA_ROOTLESS" = 1 ]
 }
 
+# What docker-compose.yml gives the app service of the machine when it is a
+# command's container and not the site's: CLI_MEMORY_LIMIT and CLI_CPUS, and a
+# place behind the site where the processor or the memory is short. For the
+# site these names are unset, and the file reads HTTP_MEMORY_LIMIT and HTTP_CPUS.
+command_limits_export() {
+    unset SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
+    SEMITEXA_CLI_MEMORY="${CLI_MEMORY_LIMIT:-0}"
+    SEMITEXA_CLI_CPUS="${CLI_CPUS:-0}"
+    # A share of this machine's memory, in bytes: Compose takes no percent. So
+    # the files name what is set here and never CLI_MEMORY_LIMIT: `docker compose`
+    # by hand would stop at the percent.
+    case "$SEMITEXA_CLI_MEMORY" in
+        *%)
+            _cle_share="${SEMITEXA_CLI_MEMORY%\%}"
+            case "$_cle_share" in ''|*[!0-9]*|0*|????*) _cle_share='' ;; esac
+            _cle_total="$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo 2>/dev/null)" || _cle_total=''
+            [ -n "$_cle_total" ] || _cle_total="$(docker info --format '{{.MemTotal}}' 2>/dev/null)" || _cle_total=''
+            case "$_cle_total" in ''|*[!0-9]*) _cle_total='' ;; esac
+            if [ -z "$_cle_share" ]; then
+                printf 'CLI_MEMORY_LIMIT=%s is no share of the memory (1%% to 100%%): commands run without a limit.\n' "$CLI_MEMORY_LIMIT" >&2
+                SEMITEXA_CLI_MEMORY=0
+            elif [ -z "$_cle_total" ]; then
+                SEMITEXA_CLI_MEMORY=0
+            else
+                [ "$_cle_share" -le 100 ] || _cle_share=100
+                SEMITEXA_CLI_MEMORY=$((_cle_total / 100 * _cle_share))
+            fi
+            ;;
+    esac
+    export SEMITEXA_CLI_MEMORY SEMITEXA_CLI_CPUS
+    [ -n "${FOR_A_COMMAND:-}" ] || return 0
+    SEMITEXA_APP_MEMORY="$SEMITEXA_CLI_MEMORY"
+    SEMITEXA_APP_CPUS="$SEMITEXA_CLI_CPUS"
+    SEMITEXA_APP_CPU_SHARES=256
+    SEMITEXA_APP_OOM_SCORE=500
+    export SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
+}
+
 env_export_compose_context() {
     # docker-compose.yml runs the app and scheduler as SEMITEXA_UID:SEMITEXA_GID,
     # so whatever the server or a CLI command (`compose exec` takes the
@@ -175,13 +216,21 @@ env_export_compose_context() {
     _merged="$(env_merged_lines || true)"
 
     if [ -n "$_merged" ]; then
+        # One pass over all the lines: eight processes for each line were half a
+        # second of every compose call. An x before each, so an empty value
+        # keeps its place in the list.
+        _keys="$(printf '%s\n' "$_merged" | sed -e 's/[[:space:]]*=.*$//' -e 's/[[:space:]]//g' -e 's/^/x/')"
+        _vals="$(printf '%s\n' "$_merged" | sed 's/^[^=]*=[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed -e 's/^"\(\([^"]*[^"\\]\)\{0,1\}\)"[[:space:]]\{1,\}#.*$/\1/' -e t -e 's/^"\(.*\)"$/\1/' -e t -e '/^"/b' -e "s/^'\([^']*\)'[[:space:]]\{1,\}#.*\$/\1/" -e t -e "s/^'\(.*\)'\$/\1/" -e t -e "/^'/b" -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//' | sed 's/^/x/')"
         _old_ifs=$IFS
         IFS='
 '
-        for _line in $_merged; do
-            [ -n "$_line" ] || continue
-            _key="$(printf '%s' "$_line" | sed 's/[[:space:]]*=.*$//' | tr -d '[:space:]')"
-            _val="$(printf '%s' "$_line" | sed 's/^[^=]*=[[:space:]]*//' | sed 's/[[:space:]]*$//' | sed -e 's/^"\(\([^"]*[^"\\]\)\{0,1\}\)"[[:space:]]\{1,\}#.*$/\1/' -e t -e 's/^"\(.*\)"$/\1/' -e t -e '/^"/b' -e "s/^'\([^']*\)'[[:space:]]\{1,\}#.*\$/\1/" -e t -e "s/^'\(.*\)'\$/\1/" -e t -e "/^'/b" -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//')"
+        set -f
+        # shellcheck disable=SC2086 # one word per line
+        set -- $_vals
+        for _key in $_keys; do
+            _key="${_key#x}"
+            _val="${1#x}"
+            shift
             case "$_key" in
                 ''|*[!A-Za-z0-9_]*)
                     continue
@@ -189,11 +238,14 @@ env_export_compose_context() {
             esac
             export "$_key=$_val"
         done
+        set +f
         IFS=$_old_ifs
     fi
 
     [ -z "$_caller_uid" ] || SEMITEXA_UID="$_caller_uid"
     [ -z "$_caller_gid" ] || SEMITEXA_GID="$_caller_gid"
+
+    command_limits_export
 
     # docker-compose.router.yml's label: the .test domains server:start
     # registers, comma-separated. Set here, after .env, so neither .env nor the
@@ -265,7 +317,9 @@ has_compose() {
 }
 
 compose_bin() {
-    if docker compose version >/dev/null 2>&1; then
+    if [ -n "${COMPOSE_BIN_FOUND:-}" ]; then
+        echo "$COMPOSE_BIN_FOUND"
+    elif docker compose version >/dev/null 2>&1; then
         echo "docker compose"
     elif docker-compose version >/dev/null 2>&1; then
         echo "docker-compose"
@@ -349,11 +403,35 @@ compose_args() {
         _args="$_args -f docker-compose.path-repos.yml"
         _has_overlay=1
     fi
+    # Last, after the project's override. A command's container has the full
+    # image; beside a running site it joins the site's.
+    if [ -z "${FOR_A_COMMAND:-}" ]; then
+        if site_has_its_own_image; then
+            _args="$_args -f docker-compose.http.yml"; _has_overlay=1
+        fi
+    elif [ -n "${SEMITEXA_APP_CONTAINER:-}" ]; then
+        _args="$_args -f docker-compose.command.yml"; _has_overlay=1
+    fi
     if [ "$_has_overlay" -eq 0 ]; then
         echo ""
     else
         echo "$_args"
     fi
+}
+
+# HTTP_IMAGE=http: the site runs in the image without the tools. Not where the
+# Dockerfile is the project's own and has no such stage, and not without the
+# file that gives commands a container of their own: they need the tools.
+site_has_its_own_image() {
+    [ -f "$PROJECT_ROOT/docker-compose.http.yml" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 1
+    [ "$(env_val HTTP_IMAGE "")" = http ] || return 1
+    grep -qiE '^FROM[[:space:]].*[[:space:]]AS[[:space:]]+http[[:space:]]*$' "$PROJECT_ROOT/Dockerfile" 2>/dev/null
+}
+
+# The file list $1 of the site's containers as a command's: without the image
+# the site has to itself. For what runs a command with a list made earlier.
+command_files() {
+    printf '%s' "$1" | sed 's/ -f docker-compose\.http\.yml//'
 }
 
 # Returns ALL compose files regardless of .env settings (for stop/cleanup).
@@ -401,7 +479,10 @@ compose_write_worker_env() {
 }
 
 run_compose() {
-    _compose="$(compose_bin)"
+    # Both are asked of Docker, and once is enough for a run of this script.
+    COMPOSE_BIN_FOUND="$(compose_bin)" || exit 1
+    docker_is_rootless || true
+    _compose="$COMPOSE_BIN_FOUND"
     _overlays="$(compose_args)"
     (
         env_export_compose_context
@@ -433,18 +514,77 @@ run_compose() {
     )
 }
 
+# run_compose for what runs a command from the app service: the full image, and
+# the limits of a command.
+run_compose_for_a_command() {
+    ( FOR_A_COMMAND=1; run_compose "$@" )
+}
+
+# A command while the site runs, in a container of its own that joins the
+# site's (docker-compose.command.yml). Takes what `compose exec` takes, the
+# options -T, -e and -w first: run_beside_app -T app php vendor/bin/semitexa list.
+# A project without that file runs the command inside the site's container.
+run_beside_app() {
+    if [ ! -f "$PROJECT_ROOT/docker-compose.command.yml" ]; then
+        run_compose exec "$@"
+        return
+    fi
+    [ -n "${APP_CONTAINER:-}" ] || APP_CONTAINER="$(run_compose ps -q app 2>/dev/null | head -n 1)"
+    _rba_no_pull=''
+    images_built_here || _rba_no_pull='--pull never'
+    _rba_label="semitexa.command=$(date +%s)-$$"
+    _rba_since="$(date +%s)"
+    _rba_rc=0
+    (
+        SEMITEXA_APP_CONTAINER="$APP_CONTAINER"
+        export SEMITEXA_APP_CONTAINER
+        command_image_is_here || printf 'The image of commands is not on this machine: building it first.\n' >&2
+        # Compose says of each run that it makes a container and has made it.
+        ! command_image_is_here || export COMPOSE_PROGRESS=quiet
+        # shellcheck disable=SC2086 # "--pull never" is two words, or none
+        run_compose_for_a_command run --rm --no-deps $_rba_no_pull --label "$_rba_label" "$@"
+    ) || _rba_rc=$?
+    [ "$_rba_rc" -eq 0 ] || say_command_over_its_limit "$_rba_label" "$_rba_since"
+    return "$_rba_rc"
+}
+
+# Asked only where the site has an image of its own: else it runs from the
+# commands' image, and that one is here. Under a name an override gives it, the
+# line above is said for nothing.
+command_image_is_here() {
+    site_has_its_own_image || return 0
+    docker image inspect "$(proxy_compose_project_name)-app" >/dev/null 2>&1
+}
+
+# A command that failed: was it the limit of its memory? Docker keeps the event
+# after the container is gone. $1 is the container's label, $2 when it started.
+say_command_over_its_limit() {
+    # To this moment: a second ahead would be waited for, and without the
+    # fraction (busybox's and macOS's date have no %N) the last one missed.
+    _sco_now="$(date +%s.%N)"
+    case "$_sco_now" in *[!0-9.]*|*.) _sco_now="$(( $(date +%s) + 1 ))" ;; esac
+    [ -n "$(docker events --since "$2" --until "$_sco_now" --filter event=oom --filter "label=$1" --format '{{.Action}}' 2>/dev/null)" ] || return 0
+    _sco_limit="$(env_val CLI_MEMORY_LIMIT "")"
+    error "The command took more memory than it may, and was ended: CLI_MEMORY_LIMIT${_sco_limit:+=$_sco_limit} in .env."
+    info "Raise it there and run the command again. The site has a container of its own and was not touched." >&2
+}
+
 is_app_running() {
-    _compose="$(compose_bin)"
+    COMPOSE_BIN_FOUND="$(compose_bin)" || exit 1
+    docker_is_rootless || true
+    _compose="$COMPOSE_BIN_FOUND"
     _overlays="$(compose_args)"
     _status="$(
         env_export_compose_context
         if [ -n "$_overlays" ]; then
             # shellcheck disable=SC2086
-            $_compose $_overlays ps --format '{{.State}}' app 2>/dev/null || true
+            $_compose $_overlays ps --format '{{.State}} {{.ID}}' app 2>/dev/null || true
         else
-            $_compose ps --format '{{.State}}' app 2>/dev/null || true
+            $_compose ps --format '{{.State}} {{.ID}}' app 2>/dev/null || true
         fi
     )"
+    # Which one, for run_beside_app.
+    APP_CONTAINER="$(printf '%s\n' "$_status" | sed -n 's/^running \([0-9a-f]\{12,\}\)$/\1/p' | head -n 1)"
     case "$_status" in
         *running*) return 0 ;;
         *)         return 1 ;;
@@ -3408,7 +3548,7 @@ run_project_php_script() {
     case "$_rpps_script" in
         "$PROJECT_ROOT"/*) _rpps_script="${_rpps_script#"$PROJECT_ROOT"/}" ;;
     esac
-    run_compose exec -T -w /var/www/html -e SEMITEXA_PROJECT_ROOT=/var/www/html app php "$_rpps_script" "$@"
+    run_beside_app -T -w /var/www/html -e SEMITEXA_PROJECT_ROOT=/var/www/html app php "$_rpps_script" "$@"
 }
 
 cmd_lint_skin_tokens() {
@@ -3668,7 +3808,7 @@ server_start_compose_up_shown() {
         prebuilt_images_ready || { rm -f "$_ssu_rc_file"; return 1; }
         _ssu_build=--no-build
     fi
-    ( set +e; compose_up_loaded -d "$_ssu_build"; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
+    ( set +e; command_image_build && compose_up_loaded -d "$_ssu_build"; echo "$?" > "$_ssu_rc_file" ) 2>&1 | tee "$1"
     _ssu_rc="$(cat "$_ssu_rc_file" 2>/dev/null || echo 1)"
     rm -f "$_ssu_rc_file"
     return "$_ssu_rc"
@@ -4218,6 +4358,8 @@ prebuilt_images_ready() {
     elif ! _pir_missing="$(images_not_loaded)"; then
         error "SEMITEXA_IMAGE_BUILD=off and the images this stack needs could not be listed (docker compose config --images)."
         return 1
+    elif site_has_its_own_image; then
+        _pir_missing="$_pir_missing $(FOR_A_COMMAND=1; service_own_image_not_loaded app)" || true
     fi
     # shellcheck disable=SC2086 # one word per image
     _pir_missing="$(printf '%s ' $_pir_missing)"
@@ -4237,6 +4379,18 @@ compose_up_loaded() {
     fi
 }
 
+# The image commands run from, where the site has one of its own: `up` and
+# `build` make only what they start. Nothing to do elsewhere, or where images
+# come from another machine.
+command_image_build() {
+    if ! site_has_its_own_image; then
+        [ "$(env_val HTTP_IMAGE "")" != http ] || warn "HTTP_IMAGE=http, but the Dockerfile has no stage \`http\` (or docker-compose.http.yml is missing): the site runs in the full image."
+        return 0
+    fi
+    images_built_here || return 0
+    run_compose_for_a_command build app
+}
+
 # `docker compose build` for a restart: success is silent, failure is a warning
 # and the caller starts the containers from the images it already has. Never
 # an exit — a restart that cannot rebuild must still bring the stack back up.
@@ -4249,9 +4403,10 @@ server_restart_build_or_warn() {
         prebuilt_images_ready "$@"
         return
     fi
-    if run_compose build "$@"; then
-        return 0
-    fi
+    case "${1:-app}" in
+        app) command_image_build && run_compose build "$@" && return 0 ;;
+        *) run_compose build "$@" && return 0 ;;
+    esac
     warn "Image build failed — restarting on the existing images instead (they may be stale)."
     warn "Fix the network / Dockerfile problem, then run 'bin/semitexa server:restart' again to pick up a fresh build."
     return 0
@@ -4394,7 +4549,7 @@ cmd_list() {
     printf "%s%s Shell Commands (no PHP required):%s\n" "$C_BOLD" "$C_YELLOW" "$C_RESET"
     printf "  %-32s %s\n" "install"       "Run composer install inside Docker (no local PHP needed)"
     printf "  %-32s %s\n" "demo:install"  "Install semitexa/demo inside Docker"
-    printf "  %-32s %s\n" "sh [-c '<command>']" "A shell in the app container: composer, vendor/bin tools"
+    printf "  %-32s %s\n" "sh [-c '<command>']" "A shell in the project: composer, vendor/bin tools"
     printf "  %-32s %s\n" "server:start"   "Start Semitexa environment (Docker Compose)"
     printf "  %-32s %s\n" "server:stop"    "Stop Semitexa environment"
     printf "  %-32s %s\n" "server:restart" "Restart Semitexa environment and refresh env/config"
@@ -4427,9 +4582,9 @@ cmd_list() {
         return 0
     fi
 
-    printf "\n%s%s PHP Commands (proxied to app container):%s\n" "$C_BOLD" "$C_YELLOW" "$C_RESET"
+    printf "\n%s%s PHP Commands (each in a container of its own):%s\n" "$C_BOLD" "$C_YELLOW" "$C_RESET"
     if is_app_running; then
-        run_compose exec -T app php vendor/bin/semitexa list --raw 2>/dev/null | while IFS= read -r _line; do
+        run_beside_app -T app php vendor/bin/semitexa list --raw 2>/dev/null | while IFS= read -r _line; do
             _cmd="$(echo "$_line" | awk '{print $1}')"; _desc="$(echo "$_line" | sed 's/^[^ ]* *//')"
             case "$_cmd" in server:start|server:stop|server:restart|list|"") continue ;; esac
             printf "  %-32s %s\n" "$_cmd" "$_desc"
@@ -4563,7 +4718,7 @@ refresh_local_semitexa_packages() {
     composer_quiet_flag
     # shellcheck disable=SC2086
     run_quiet_step install-path-packages "Refreshing the local path packages" \
-        run_compose run --rm --no-deps --user "$(id -u):$(id -g)" app \
+        run_compose_for_a_command run --rm --no-deps --user "$(id -u):$(id -g)" app \
         composer update --no-interaction --with-all-dependencies $COMPOSER_QUIET_FLAG $_packages
 }
 
@@ -4576,10 +4731,10 @@ cmd_install() {
     info "Building Docker image and running composer install inside container..."
     app_image_build_notice or-unknown
     composer_quiet_flag
-    run_quiet_step install-build "Building the app image" run_compose build app
+    run_quiet_step install-build "Building the app image" run_compose_for_a_command build app
     # shellcheck disable=SC2086
     run_quiet_step install-composer "Installing the Composer packages" \
-        run_compose run --rm --no-deps --user "$(id -u):$(id -g)" app composer install --no-interaction --prefer-dist $COMPOSER_QUIET_FLAG
+        run_compose_for_a_command run --rm --no-deps --user "$(id -u):$(id -g)" app composer install --no-interaction --prefer-dist $COMPOSER_QUIET_FLAG
     if [ $? -ne 0 ]; then
         printf "\n"
         error "Installation failed. Check the output above."
@@ -4592,7 +4747,7 @@ cmd_install() {
     printf "\n"
 }
 
-# A shell in the app container, as your user: for composer and the tools of
+# A shell in a container of its own, as your user: for composer and the tools of
 # vendor/bin. With arguments it is sh's own: bin/semitexa sh -c 'composer require …'.
 cmd_shell() {
     if ! has_compose; then error "Docker Compose is required. Install Docker Desktop or docker-compose."; exit 1; fi
@@ -4600,14 +4755,14 @@ cmd_shell() {
     { [ -t 0 ] && [ -t 1 ]; } || _tty='-T'
     if is_app_running; then
         # shellcheck disable=SC2086 # empty, it must be no argument
-        run_compose exec $_tty app sh "$@"
+        run_beside_app $_tty app sh "$@"
     else
         # As proxy_run_one_off_app: with SEMITEXA_IMAGE_BUILD=off `run` would
         # build or pull the app's image on a host set up never to.
         _no_pull=''
         if ! images_built_here; then
             _no_pull='--pull never'
-            _sh_missing="$(service_own_image_not_loaded app)" || _sh_missing='compose could not name it'
+            _sh_missing="$(FOR_A_COMMAND=1; service_own_image_not_loaded app)" || _sh_missing='compose could not name it'
             if [ -n "$_sh_missing" ]; then
                 error "SEMITEXA_IMAGE_BUILD=off and the app's image is not on this host: $_sh_missing. Load it here first: docker save <image> | ssh <host> docker load"
                 exit 1
@@ -4615,7 +4770,7 @@ cmd_shell() {
         fi
         info "The app is not running: a shell in a container of its own." >&2
         # shellcheck disable=SC2086
-        run_compose run --rm $_no_pull --no-deps $_tty --user "$(id -u):$(id -g)" app sh "$@"
+        run_compose_for_a_command run --rm $_no_pull --no-deps $_tty --user "$(id -u):$(id -g)" app sh "$@"
     fi
 }
 
@@ -4628,11 +4783,11 @@ cmd_demo_install() {
     info "Installing semitexa/demo via Composer inside Docker..."
     app_image_build_notice or-unknown
     composer_quiet_flag
-    run_quiet_step demo-install-build "Building the app image" run_compose build app
-    run_compose run --rm --no-deps --user "$(id -u):$(id -g)" app composer config repositories.semitexa-demo vcs https://github.com/semitexa/semitexa-demo.git
+    run_quiet_step demo-install-build "Building the app image" run_compose_for_a_command build app
+    run_compose_for_a_command run --rm --no-deps --user "$(id -u):$(id -g)" app composer config repositories.semitexa-demo vcs https://github.com/semitexa/semitexa-demo.git
     # shellcheck disable=SC2086
     run_quiet_step demo-install-composer "Installing semitexa/demo" \
-        run_compose run --rm --no-deps --user "$(id -u):$(id -g)" app composer require semitexa/demo:* --no-interaction --prefer-dist $COMPOSER_QUIET_FLAG
+        run_compose_for_a_command run --rm --no-deps --user "$(id -u):$(id -g)" app composer require semitexa/demo:* --no-interaction --prefer-dist $COMPOSER_QUIET_FLAG
     if [ $? -eq 0 ]; then printf "\n"; success "Semitexa Demo installed (semitexa/demo)."; info "Start or restart the server to load the new routes."; info "Remove when done: composer remove semitexa/demo"
     else printf "\n"; error "Demo installation failed. Check the output above."; exit 1; fi
     printf "\n"
@@ -4867,7 +5022,8 @@ project_file_name() {
     _pfn="$(printf '%s' "$_pfn" | sed -e 's#//*#/#g' -e ':again' -e 's#/\./#/#' -e 's#^/\.\./#/#' -e 's#/[^/][^/]*/\.\./#/#' -e 't again')"
     case "$_pfn" in
         /var/www/html/*) ;;
-        "$PROJECT_ROOT"/*) _pfn="/var/www/html/${_pfn#"$PROJECT_ROOT"/}" ;;
+        # Of this machine only if it was given whole: ../a.sqlite is beside the project in the container.
+        "$PROJECT_ROOT"/*) case "$1" in /*) _pfn="/var/www/html/${_pfn#"$PROJECT_ROOT"/}" ;; esac ;;
     esac
     printf '%s' "$_pfn"
 }
@@ -5737,7 +5893,7 @@ one_off_needs_no_services() {
 # CLI-only commands like `update`, `list`, `routes:list`.
 proxy_run_one_off_app() {
     _compose="$(compose_bin)"
-    _overlays="$(compose_args)"
+    _overlays="$(FOR_A_COMMAND=1; compose_args)"
     # Read before env_export_compose_context: a value in .env would otherwise
     # replace the caller's own session and trace.
     _agent_env="$(agent_env_args)"
@@ -5754,9 +5910,9 @@ proxy_run_one_off_app() {
         _no_pull='--pull never'
         _ooa_unread=''
         if [ -n "$_no_deps" ]; then
-            _ooa_found="$(service_own_image_not_loaded app)" || _ooa_unread=1
+            _ooa_found="$(FOR_A_COMMAND=1; service_own_image_not_loaded app)" || _ooa_unread=1
         else
-            _ooa_found="$(images_not_loaded app)" || _ooa_unread=1
+            _ooa_found="$(FOR_A_COMMAND=1; images_not_loaded app)" || _ooa_unread=1
         fi
         # shellcheck disable=SC2086 # one word per image
         _ooa_missing="$(printf '%s ' $_ooa_found)"
@@ -5768,18 +5924,24 @@ proxy_run_one_off_app() {
             return 1
         fi
     fi
+    _ooa_label="semitexa.command=$(date +%s)-$$"
+    _ooa_since="$(date +%s)"
+    _ooa_rc=0
     (
+        FOR_A_COMMAND=1
         env_export_compose_context
         # Run as the host user: a root one-off writing into the bind-mounted
         # project leaves root:0600 files the host user cannot read.
         if [ -t 0 ] && [ -t 1 ]; then
             # shellcheck disable=SC2086
-            $_compose $_overlays run --rm $_no_pull $_no_deps $_agent_env --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
+            $_compose $_overlays run --rm $_no_pull $_no_deps $_agent_env --label "$_ooa_label" --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
         else
             # shellcheck disable=SC2086
-            $_compose $_overlays run --rm -T $_no_pull $_no_deps $_agent_env --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
+            $_compose $_overlays run --rm -T $_no_pull $_no_deps $_agent_env --label "$_ooa_label" --user "$(id -u):$(id -g)" app php vendor/bin/semitexa "$@"
         fi
-    )
+    ) || _ooa_rc=$?
+    [ "$_ooa_rc" -eq 0 ] || say_command_over_its_limit "$_ooa_label" "$_ooa_since"
+    return "$_ooa_rc"
 }
 
 # The MCP server for a coding agent, on stdio. stdout carries protocol
@@ -5817,7 +5979,7 @@ cmd_mcp() {
     fi
     if is_app_running; then
         # shellcheck disable=SC2046
-        run_compose exec $(agent_env_args) -T app php vendor/bin/semitexa mcp:serve "$@"
+        run_beside_app $(agent_env_args) -T app php vendor/bin/semitexa mcp:serve "$@"
     elif has_compose && env_runtime_file_exists; then
         proxy_run_one_off_app mcp:serve "$@"
     else
@@ -5855,9 +6017,9 @@ cmd_information() {
                 error "Test database matches the live database; refusing to load the test bootstrap."
                 return 1
             fi
-            run_compose exec -T -e "DB_DATABASE=$_information_db" -e APP_ENV=dev app php "$_information_entry" "$@"
+            run_beside_app -T -e "DB_DATABASE=$_information_db" -e APP_ENV=dev app php "$_information_entry" "$@"
         else
-            run_compose exec -T app php "$_information_entry" "$@"
+            run_beside_app -T app php "$_information_entry" "$@"
         fi
     elif command -v php >/dev/null 2>&1; then
         if [ "$_information_entry" = "vendor/bin/phpunit" ]; then
@@ -6030,7 +6192,7 @@ e2e_isolation_unavailable() {
     # Seeding needs update --no-scaffold (semitexa/update after 2026.11.10.0849):
     # without it the sweep would rewrite the project's scaffold files.
     # shellcheck disable=SC2086
-    if ! ( env_export_compose_context; $1 $2 run --rm --no-deps -T app php vendor/bin/semitexa update --help 2>/dev/null < /dev/null ) | grep -q -- '--no-scaffold'; then
+    if ! ( FOR_A_COMMAND=1; env_export_compose_context; $1 $(command_files "$2") run --rm --no-deps -T app php vendor/bin/semitexa update --help 2>/dev/null < /dev/null ) | grep -q -- '--no-scaffold'; then
         printf '%s' "this project's semitexa/update has no --no-scaffold yet (bin/semitexa update brings it)"
         return 0
     fi
@@ -6178,7 +6340,7 @@ e2e_database_seed() {
     info "E2E database '$3': seeding its schema and data patches (no package and no project file is updated; output in $_e2e_seed_shown)..."
     _e2e_seed_rc=0
     # shellcheck disable=SC2046,SC2086
-    ( env_export_compose_context; $1 $2 run --rm --no-deps -T $(e2e_app_args) app php vendor/bin/semitexa update --no-composer --no-scaffold < /dev/null ) > "$_e2e_seed_log" 2>&1 \
+    ( FOR_A_COMMAND=1; env_export_compose_context; $1 $(command_files "$2") run --rm --no-deps -T $(e2e_app_args) app php vendor/bin/semitexa update --no-composer --no-scaffold < /dev/null ) > "$_e2e_seed_log" 2>&1 \
         || _e2e_seed_rc=$?
     if [ "$_e2e_seed_rc" -ne 0 ]; then
         error "Seeding the E2E database '$3' failed (exit $_e2e_seed_rc). What the seeding printed:"
@@ -6206,7 +6368,7 @@ e2e_fixtures_apply() {
     # Only a command the console says it does not know is skipped; a probe that failed otherwise
     # (a killed container, a broken autoloader) fails the run with what it said (review, update#98).
     # shellcheck disable=SC2046,SC2086
-    _e2e_probe="$( ( env_export_compose_context; $1 $2 run --rm --no-deps -T $(e2e_app_args) app php vendor/bin/semitexa e2e:fixtures --help 2>&1 < /dev/null ) )" || {
+    _e2e_probe="$( ( FOR_A_COMMAND=1; env_export_compose_context; $1 $(command_files "$2") run --rm --no-deps -T $(e2e_app_args) app php vendor/bin/semitexa e2e:fixtures --help 2>&1 < /dev/null ) )" || {
         case "$_e2e_probe" in
             *'not defined'*|*'no commands defined'*)
                 info "This project's semitexa/testing has no e2e:fixtures yet (bin/semitexa update brings it): specs that sign in use their own defaults."
@@ -6222,7 +6384,7 @@ e2e_fixtures_apply() {
         || { error "Could not mark '$3' as this run's E2E database; its fixtures were not applied."; return 1; }
     info "E2E database '$3': fixtures..."
     # shellcheck disable=SC2046,SC2086
-    ( env_export_compose_context; $1 $2 run --rm --no-deps -T $(e2e_app_args) -e DB_E2E_DATABASE="$3" -e SEMITEXA_E2E_TOKEN="$_e2e_token" -e SEMITEXA_E2E_EMAIL=owner@semitexa.test -e SEMITEXA_E2E_PASSWORD="$_e2e_password" app php vendor/bin/semitexa e2e:fixtures < /dev/null ) \
+    ( FOR_A_COMMAND=1; env_export_compose_context; $1 $(command_files "$2") run --rm --no-deps -T $(e2e_app_args) -e DB_E2E_DATABASE="$3" -e SEMITEXA_E2E_TOKEN="$_e2e_token" -e SEMITEXA_E2E_EMAIL=owner@semitexa.test -e SEMITEXA_E2E_PASSWORD="$_e2e_password" app php vendor/bin/semitexa e2e:fixtures < /dev/null ) \
         || { error "The E2E fixtures failed on '$3'."; return 1; }
     E2E_FIXTURE_EMAIL=owner@semitexa.test
     E2E_FIXTURE_PASSWORD="$_e2e_password"
@@ -6531,9 +6693,9 @@ cmd_ai_verify() {
     else
         _vlist_rc=0
         if [ -n "$_vstdin" ]; then
-            _vspecs="$(run_compose exec -T $(agent_env_args) app php vendor/bin/semitexa ai:verify "$@" --list-e2e < "$_vstdin" 2>/dev/null)" || _vlist_rc=$?
+            _vspecs="$(run_beside_app -T $(agent_env_args) app php vendor/bin/semitexa ai:verify "$@" --list-e2e < "$_vstdin" 2>/dev/null)" || _vlist_rc=$?
         else
-            _vspecs="$(run_compose exec -T $(agent_env_args) app php vendor/bin/semitexa ai:verify "$@" --list-e2e < /dev/null 2>/dev/null)" || _vlist_rc=$?
+            _vspecs="$(run_beside_app -T $(agent_env_args) app php vendor/bin/semitexa ai:verify "$@" --list-e2e < /dev/null 2>/dev/null)" || _vlist_rc=$?
         fi
         if [ "$_vlist_rc" -ne 0 ]; then
             printf '%s\n' "asking the app which specs changed failed (ai:verify --list-e2e exited $_vlist_rc)" > "$_vdir/host.txt"
@@ -6643,9 +6805,9 @@ cmd_ai_verify() {
                 fi
                 _vpages_rc=0
                 if [ -n "$_vstdin" ]; then
-                    _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < "$_vstdin" 2>/dev/null)" || _vpages_rc=$?
+                    _vpages="$(run_beside_app -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < "$_vstdin" 2>/dev/null)" || _vpages_rc=$?
                 else
-                    _vpages="$(run_compose exec -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
+                    _vpages="$(run_beside_app -T $(agent_env_args) ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_BASE_URL=$_vbase"} ${_vurls_ok:+-e} ${_vurls_ok:+"PLAYWRIGHT_PUBLIC_URL=$_vpublic"} app php vendor/bin/semitexa ai:verify "$@" --list-pages < /dev/null 2>/dev/null)" || _vpages_rc=$?
                 fi
             done
         fi
@@ -6788,7 +6950,7 @@ cmd_proxy() {
     if command -v php >/dev/null 2>&1; then
         if [ -f "$PROJECT_ROOT/vendor/bin/semitexa" ]; then
             if is_app_running; then
-                if [ -t 0 ] && [ -t 1 ]; then run_compose exec $(agent_env_args) app php vendor/bin/semitexa "$@"; else run_compose exec $(agent_env_args) -T app php vendor/bin/semitexa "$@"; fi
+                if [ -t 0 ] && [ -t 1 ]; then run_beside_app $(agent_env_args) app php vendor/bin/semitexa "$@"; else run_beside_app $(agent_env_args) -T app php vendor/bin/semitexa "$@"; fi
             elif has_compose; then
                 if env_runtime_file_exists; then
                     # CLI commands don't need a long-running, port-publishing
@@ -6829,7 +6991,7 @@ cmd_proxy() {
     else
         if has_compose; then
             if is_app_running; then
-                if [ -t 0 ] && [ -t 1 ]; then run_compose exec $(agent_env_args) app php vendor/bin/semitexa "$@"; else run_compose exec $(agent_env_args) -T app php vendor/bin/semitexa "$@"; fi
+                if [ -t 0 ] && [ -t 1 ]; then run_beside_app $(agent_env_args) app php vendor/bin/semitexa "$@"; else run_beside_app $(agent_env_args) -T app php vendor/bin/semitexa "$@"; fi
             elif env_runtime_file_exists; then
                 _swoole_port="$(env_val SWOOLE_PORT '')"
                 if [ -n "$_swoole_port" ] && port_in_use_on_host "$_swoole_port"; then

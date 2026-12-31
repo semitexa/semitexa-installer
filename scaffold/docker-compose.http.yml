@@ -1,0 +1,12 @@
+# The site in an image of its own: HTTP_IMAGE=http in .env, then server:restart.
+#
+# That image (the stage `http` of the Dockerfile) has the same PHP, Swoole and
+# extensions, less what only commands use: imagick, pcov, pcntl, composer, git,
+# ssh, node and the compiler. Commands and the worker keep the full image.
+# bin/semitexa loads this file last, after the project's override, so an image
+# an override names stays the commands' one.
+services:
+  app:
+    image: ${COMPOSE_PROJECT_NAME}-http
+    build:
+      target: http

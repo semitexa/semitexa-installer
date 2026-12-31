@@ -48,8 +48,8 @@ final class CheckManifestToolTest extends TestCase
         [$status, $output] = $this->check();
 
         self::assertSame(0, $status, $output);
-        // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa), then by the edge's shadow catch-all (shadow/off.caddy, shadow/on.caddy, origin/.gitignore)
-        self::assertStringContainsString('describes scaffold/ (44 files)', $output);
+        // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa), then by the edge's shadow catch-all (shadow/off.caddy, shadow/on.caddy, origin/.gitignore), then by the site's own image and a command's own container
+        self::assertStringContainsString('describes scaffold/ (46 files)', $output);
     }
 
     /**

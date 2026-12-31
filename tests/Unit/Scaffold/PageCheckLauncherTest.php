@@ -52,9 +52,9 @@ final class PageCheckLauncherTest extends TestCase
     /** @return iterable<string, array{0: string, 1: string, 2: list<string>, 3?: string}> */
     public static function runnerAnswers(): iterable
     {
-        $list = 'list: exec|-T|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages';
+        $list = 'list: -T|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages';
         $probe = 'compose: -f|docker-compose.test.yml|-f|overlay.yml|run|--rm|--no-deps|-T|e2e-runner|sh|-c';
-        $second = 'list: exec|-T|-e|PLAYWRIGHT_BASE_URL=http://tenant.test:9502|-e|PLAYWRIGHT_PUBLIC_URL=https://tenant.example|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages';
+        $second = 'list: -T|-e|PLAYWRIGHT_BASE_URL=http://tenant.test:9502|-e|PLAYWRIGHT_PUBLIC_URL=https://tenant.example|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages';
         yield 'the runner names its URLs' => ['/pricing', "printf 'urls\\nhttp://tenant.test:9502\\nhttps://tenant.example\\n'", [
             $list, 'context', $probe, $second, 'pages: /pricing (runner) 0 urls:http://tenant.test:9502 https://tenant.example',
         ]];
@@ -65,7 +65,7 @@ final class PageCheckLauncherTest extends TestCase
         ], 'fail-second'];
         yield 'the runner names an empty one' => ['/pricing', "printf 'urls\\nhttp://localhost:9502\\n\\n'", [
             $list, 'context', $probe,
-            'list: exec|-T|-e|PLAYWRIGHT_BASE_URL=http://localhost:9502|-e|PLAYWRIGHT_PUBLIC_URL=|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages',
+            'list: -T|-e|PLAYWRIGHT_BASE_URL=http://localhost:9502|-e|PLAYWRIGHT_PUBLIC_URL=|app|php|vendor/bin/semitexa|ai:verify|--changed|--list-pages',
             'pages: /pricing (runner) 0 urls:http://localhost:9502 ',
         ]];
         yield 'the runner cannot be asked: the app\'s list stands' => ['/pricing', 'return 1', [$list, 'context', $probe, 'pages: /pricing 0 urls:']];
@@ -98,7 +98,7 @@ final class PageCheckLauncherTest extends TestCase
             'agent_env_args() { :; }',
             'fake_compose() { [ "$#" -ge 2 ] && set -- "$@"; record compose "$@"; ' . $runner . '; }',
             // The second list call answers with what the runner's URLs give, or fails when the case says so.
-            'run_compose() { record list "$@"; case "$*" in *PLAYWRIGHT_BASE_URL=*) [ "$MODE" = fail-second ] && return 3; printf "%s (runner)" "$PAGES" ;; *) printf "%s" "$PAGES" ;; esac; }',
+            'run_beside_app() { record list "$@"; case "$*" in *PLAYWRIGHT_BASE_URL=*) [ "$MODE" = fail-second ] && return 3; printf "%s (runner)" "$PAGES" ;; *) printf "%s" "$PAGES" ;; esac; }',
             'set -- --changed',
             '_vcompose=fake_compose; _voverlays="-f docker-compose.test.yml -f overlay.yml"; _vstdin=""; _vdir="$PROJECT_ROOT"; _vpages=""; _vpages_rc=0',
             '_vpcfg="vendor/semitexa/dev/resources/page-check/playwright.config.ts"',

@@ -8,15 +8,16 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
- * tk-worker-container-of-a-small-site. A site whose only background work is its
- * schedule kept a php of some 50 MB waiting for it, more than the site itself
- * takes. With WORKER_ON_DEMAND the worker's shell waits, and php comes only to
- * plan and run what is due. The command runs here as the container runs it, with
- * a php that writes down how it was called.
+ * tk-worker-container-of-a-small-site, tk-two-images-and-limits. A site whose
+ * only background work is its schedule and its pictures kept a php of some 50 MB
+ * waiting for it, more than the site itself takes. With WORKER_ON_DEMAND the
+ * worker's shell waits, and php comes only to do what is due. The command runs
+ * here as the container runs it, with a php that writes down how it was called.
  */
 final class WorkerOnDemandTest extends TestCase
 {
     private const SCHEDULE_ONLY = '60 scheduler:plan\n5 scheduler:work default\n5 scheduler:work reports\n';
+    private const WITH_PICTURES = '60 scheduler:plan\n5 scheduler:work default\n5 media:work\n';
     private const PHP = '-d memory_limit=512M vendor/bin/semitexa ';
 
     private string $tmp = '';
@@ -34,11 +35,7 @@ final class WorkerOnDemandTest extends TestCase
 
     protected function tearDown(): void
     {
-        // Its session with it: what it started would go on without it.
-        $group = $this->pid > 0 ? posix_getpgid($this->pid) : false;
-        if ($group !== false && $group !== posix_getpgrp()) {
-            posix_kill(-$group, SIGKILL);
-        }
+        $this->end();
         exec('rm -rf ' . escapeshellarg($this->tmp));
     }
 
@@ -58,12 +55,59 @@ final class WorkerOnDemandTest extends TestCase
     #[Test]
     public function a_long_job_holds_up_neither_the_planning_nor_the_other_pools(): void
     {
-        $this->start(self::SCHEDULE_ONLY, '1', "case \"\$*\" in *'work default'*) exec sleep 30 ;; esac");
+        $this->start(self::SCHEDULE_ONLY, '1', "case \"\$*\" in *'work default'*) exec sleep 20 ;; esac");
 
         $calls = array_count_values($this->calls(8));
         self::assertSame(1, $calls[self::PHP . 'scheduler:work default --until-idle']);
         self::assertGreaterThanOrEqual(3, $calls[self::PHP . 'scheduler:plan']);
         self::assertGreaterThanOrEqual(2, $calls[self::PHP . 'scheduler:work reports --until-idle']);
+    }
+
+    /** The upload leaves the file (core's WorkWaits), and nobody waits a minute for a picture. */
+    #[Test]
+    public function a_picture_left_for_the_worker_cuts_its_pause_short(): void
+    {
+        $this->mediaKnows("name: 'until-idle'");
+        $this->start(self::WITH_PICTURES, '60');
+        $calls = $this->calls(4);
+        self::assertContains(self::PHP . 'media:work --until-idle', $calls);
+        self::assertContains(self::PHP . 'scheduler:work default --until-idle', $calls);
+        usleep(1_500_000);
+        self::assertCount(4, $this->read(), 'nothing is due for a minute');
+
+        mkdir($this->tmp . '/var/run/work', 0o777, true);
+        touch($this->tmp . '/var/run/work/media-work');
+        $since = microtime(true);
+
+        self::assertSame(self::PHP . 'media:work --until-idle', $this->calls(5)[4] ?? null);
+        self::assertLessThan(5.0, microtime(true) - $since, 'the pause is 60 s');
+        self::assertFileDoesNotExist($this->tmp . '/var/run/work/media-work', 'the next picture leaves it anew');
+        usleep(1_500_000);
+        self::assertCount(5, $this->read(), 'one run for one mark, and only of its own command');
+    }
+
+    /** Its mark is taken before the run, so the one that comes meanwhile is still there after it. */
+    #[Test]
+    public function a_picture_left_while_another_is_drawn_is_drawn_next(): void
+    {
+        $this->mediaKnows("name: 'until-idle'");
+        $this->start(self::WITH_PICTURES, '60', "case \"\$*\" in *media:work*) [ -e drawn ] || { mkdir -p var/run/work; touch drawn var/run/work/media-work; } ;; esac");
+
+        self::assertCount(2, array_keys($this->calls(5), self::PHP . 'media:work --until-idle', true));
+    }
+
+    /** It would refuse the option, or never end. */
+    #[Test]
+    public function a_media_that_does_not_know_until_idle_gets_the_resident_worker(): void
+    {
+        foreach ([null, ''] as $media) {
+            if ($media !== null) {
+                $this->mediaKnows($media);
+            }
+            $this->start(self::WITH_PICTURES, '60');
+            self::assertSame(['vendor/bin/semitexa worker:processes', self::PHP . 'worker:run'], $this->calls(2));
+            $this->stop();
+        }
     }
 
     #[Test]
@@ -75,6 +119,23 @@ final class WorkerOnDemandTest extends TestCase
         $said = (string) file_get_contents($this->tmp . '/said');
         self::assertStringContainsString('worker: scheduler:work default --until-idle exited (23); again in 1s', $said);
         self::assertStringNotContainsString('scheduler:plan', $said);
+    }
+
+    /** Docker's own count says whether a kill was for the memory; the site is in another container. */
+    #[Test]
+    public function a_run_that_took_too_much_memory_names_the_line_to_raise(): void
+    {
+        foreach (['oom_kill 0' => false, 'oom_kill 2' => true] as $count => $named) {
+            file_put_contents($this->tmp . '/memory.events', "low 0\noom 2\n{$count}\noom_group_kill 0\n");
+            $this->start(self::SCHEDULE_ONLY, '60', "case \"\$*\" in *'work default'*) kill -KILL \$\$ ;; esac");
+            $this->calls(4);
+            usleep(300_000);
+            $said = (string) file_get_contents($this->tmp . '/said');
+
+            self::assertStringContainsString('worker: scheduler:work default --until-idle exited (137); again in 60s', $said);
+            self::assertSame($named, str_contains($said, 'raise WORKER_MEMORY_LIMIT in .env, then server:restart'), $said);
+            $this->stop();
+        }
     }
 
     /**
@@ -139,11 +200,18 @@ final class WorkerOnDemandTest extends TestCase
         self::assertCount(4, $this->read());
     }
 
+    private function mediaKnows(string $source): void
+    {
+        $dir = $this->tmp . '/vendor/semitexa/media/src/Application/Console/Command';
+        is_dir($dir) || mkdir($dir, 0o777, true);
+        file_put_contents($dir . '/MediaWorkCommand.php', '<?php // ' . $source);
+    }
+
     private function start(string $listing, ?string $setting, string $phpDoes = ''): void
     {
         $yaml = (string) file_get_contents(dirname(__DIR__, 2) . '/scaffold/docker-compose.worker.yml');
         self::assertSame(1, preg_match('/^    command:\n      - sh\n      - -c\n      - \|\n((?:        .*\n|\n)+)/m', $yaml, $m), 'the worker command is an inline shell script');
-        file_put_contents($this->tmp . '/worker.sh', str_replace(['$$', '${PHP_MEMORY_LIMIT:-512M}'], ['$', '512M'], (string) preg_replace('/^        /m', '', $m[1])));
+        file_put_contents($this->tmp . '/worker.sh', str_replace(['$$', '${PHP_MEMORY_LIMIT:-512M}', '/sys/fs/cgroup/memory.events'], ['$', '512M', $this->tmp . '/memory.events'], (string) preg_replace('/^        /m', '', $m[1])));
         file_put_contents($this->tmp . '/bin/php', "#!/bin/sh\necho \"\$*\" >> \"\$WORK_LOG\"\ncase \"\$*\" in *worker:processes) printf '{$listing}'; exit 0 ;; *worker:run) exec sleep 30 ;; esac\n{$phpDoes}\n");
         chmod($this->tmp . '/bin/php', 0o755);
         @unlink($this->tmp . '/work.log');
@@ -164,10 +232,21 @@ final class WorkerOnDemandTest extends TestCase
 
     private function stop(): void
     {
-        exec('kill -KILL ' . $this->pid . ' 2>/dev/null');
+        $this->end();
         $this->exitCode();
         unlink($this->tmp . '/pid');
         $this->pid = 0;
+    }
+
+    /** Its session with it: what it started would go on without it, and hold the output of whoever runs this test. */
+    private function end(): void
+    {
+        $group = $this->pid > 0 ? posix_getpgid($this->pid) : false;
+        if ($group !== false && $group !== posix_getpgrp()) {
+            posix_kill(-$group, SIGKILL);
+            // A php it had just started is in a session of its own, and writes its line first.
+            usleep(200_000);
+        }
     }
 
     private function exitCode(): ?int

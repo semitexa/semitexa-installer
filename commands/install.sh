@@ -139,6 +139,9 @@ cp /installer/scaffold/docker-compose.edge.yml             /app/docker-compose.e
 cp /installer/scaffold/docker-compose.router.yml           /app/docker-compose.router.yml
 # The app on the local router's network: loaded only where that network exists.
 cp /installer/scaffold/docker-compose.router-net.yml       /app/docker-compose.router-net.yml
+# The site's own image (HTTP_IMAGE=http in .env), and a command's own container.
+cp /installer/scaffold/docker-compose.http.yml             /app/docker-compose.http.yml
+cp /installer/scaffold/docker-compose.command.yml          /app/docker-compose.command.yml
 # The contents, into the directory: a --force run over a project that has it
 # refreshes the framework's files in place (cp -R of the directory nested a
 # second edge/ inside the first). A project's own files in routes/ and sites/
@@ -198,6 +201,17 @@ if [ "$ESSENTIAL" -eq 1 ]; then
     [ -e /app/.env.essential ] || [ -L /app/.env.essential ] || cp /installer/commands/essential.env /app/.env.essential
     printf '\n# The skeleton the first start fetches.\nSEMITEXA_SKELETON=essential\n\n' >> /app/.env
     cat /app/.env.essential >> /app/.env
+else
+    cat >> /app/.env <<'EOF'
+
+# The site runs in an image without imagick, git, composer and the compiler;
+# commands and the worker have the full one. Take this line out if a page of
+# yours needs one of them, then server:restart.
+HTTP_IMAGE=http
+# A command may take this share of the machine's memory. One that takes more is
+# ended, and the site goes on: it is in another container.
+CLI_MEMORY_LIMIT=75%
+EOF
 fi
 
 success "Scaffold files written."
@@ -243,6 +257,8 @@ chown "${_uid}:${_gid}" \
     /app/docker-compose.edge.yml \
     /app/docker-compose.router.yml \
     /app/docker-compose.router-net.yml \
+    /app/docker-compose.http.yml \
+    /app/docker-compose.command.yml \
     /app/playwright.config.ts \
     /app/docker-compose.override.yml.example \
     /app/.env.default \

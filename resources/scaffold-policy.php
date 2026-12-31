@@ -172,6 +172,20 @@ return [
         'preserve_executable' => false,
         'notes' => 'The app on the shared local router\'s network, so its route outlives a recreate. bin/semitexa loads it only when the router_default network exists on this machine.',
     ],
+    'docker-compose.http.yml' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'The site in the Dockerfile\'s stage http, without the tools; loaded by bin/semitexa when .env sets HTTP_IMAGE=http. Commands and the worker keep the full image.',
+    ],
+    'docker-compose.command.yml' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'A command while the site runs, in a container of its own that joins the site\'s network and processes. Loaded by bin/semitexa for its own compose run, never for the site.',
+    ],
     'docker-compose.edge.yml' => [
         'category' => 'infrastructure',
         'critical' => false,

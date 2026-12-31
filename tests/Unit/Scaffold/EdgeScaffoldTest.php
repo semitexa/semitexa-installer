@@ -93,7 +93,7 @@ final class EdgeScaffoldTest extends TestCase
         chmod($fake, 0755);
         $script = (string) file_get_contents($this->root . '/bin/semitexa');
         $functions = '';
-        foreach (['compose_args', 'compose_all_args'] as $function) {
+        foreach (['compose_args', 'site_has_its_own_image', 'compose_all_args'] as $function) {
             preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $f);
             $functions .= ($f[0] ?? '') . "\n";
         }
@@ -391,7 +391,7 @@ final class EdgeScaffoldTest extends TestCase
     {
         $script = (string) file_get_contents($this->root . '/bin/semitexa');
         $functions = '';
-        foreach (['compose_args', 'compose_all_args'] as $function) {
+        foreach (['compose_args', 'site_has_its_own_image', 'compose_all_args'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must still exist in bin/semitexa");
             $functions .= ($m[0] ?? '') . "\n";
         }
