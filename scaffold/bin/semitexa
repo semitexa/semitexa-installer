@@ -4860,6 +4860,7 @@ phpunit_option_takes_value() {
 # written: relative, from this machine's root, with //, ./ or ../ in it.
 project_file_name() {
     case "$1" in
+        /var/www/html/*) _pfn="$1" ;;
         "$PROJECT_ROOT"/*) _pfn="/var/www/html/${1#"$PROJECT_ROOT"/}" ;;
         /*) _pfn="$1" ;;
         *) _pfn="/var/www/html/$1" ;;
@@ -5283,7 +5284,10 @@ ${_url_clean}/tests"
     if [ "$(e2e_compose_val DB_DRIVER mysql)" = sqlite ]; then
         _live_file="$(env_val DB_SQLITE_PATH var/database/semitexa.sqlite)"
         _test_file="$(e2e_compose_val DB_TEST_SQLITE_PATH var/database/semitexa_test.sqlite)"
-        if [ "$(project_file_name "$_test_file")" = "$(project_file_name "$_live_file")" ]; then
+        _live_name="$(project_file_name "$_live_file")"
+        _test_name="$(project_file_name "$_test_file")"
+        # -ef: two names of one file here, a link among them.
+        if [ "$_test_name" = "$_live_name" ] || [ "$PROJECT_ROOT/${_test_name#/var/www/html/}" -ef "$PROJECT_ROOT/${_live_name#/var/www/html/}" ]; then
             error "DB_TEST_SQLITE_PATH ('$_test_file') and DB_SQLITE_PATH ('$_live_file') are the same file."
             error "Tests write into the database they run on. Name another file (the default is var/database/semitexa_test.sqlite)."
             exit 1

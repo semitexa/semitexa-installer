@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-31T06:31:57+00:00",
+    "generated_at": "2026-12-31T07:25:52+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -19,8 +19,9 @@
         },
         {
             "path": ".env.default",
-            "current_sha256": "5009967a2a0e797c5a25b2152f0b358c34c6f06cfd11c1b5f298cdf334ad050a",
+            "current_sha256": "952e9346c391f76ee70a0c34c3f4a4231ab638c92aa7651aa2c7be5df69276c4",
             "previous_sha256": [
+                "5009967a2a0e797c5a25b2152f0b358c34c6f06cfd11c1b5f298cdf334ad050a",
                 "14e09d030c356253db9ce2e6d32771a71435f3cb6ce4b7255ddac130477aab00",
                 "8db6c9cd00c2ffe7229c7760449e2ddaccaea6e6d46d8d8354ef206ba1207765",
                 "9e3b8bcb6de03a41f4cead1342fa68a6c8cf8a391fc237ffadc45dcd8fa2a1cc",
@@ -319,8 +320,10 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "43b4f64efcc53cfa89e6aa0181fbf302b8a43260a9022764c2fc6a28ee24c105",
+            "current_sha256": "6c7d9058d4d92a129edf06324972a59487b273d844f10d1c2b9ccb681eee152d",
             "previous_sha256": [
+                "b8cb9a6fd220c7c49677bd722005960943715dd14560d75aee50f9f53de64be6",
+                "43b4f64efcc53cfa89e6aa0181fbf302b8a43260a9022764c2fc6a28ee24c105",
                 "8b4a7b5dc1177e25f32356924e3f6c9ef7cba7b1f02fa3705a35eb7853262bac",
                 "cf89f3276682eef0f5d14cd7b30592a08380cc90e8da75c80ef33608c31555fd",
                 "ef4d80138a9e28cac882367dfbe85aad504a7cf7450229d939d02894b02d5dd1",
@@ -688,8 +691,9 @@
         },
         {
             "path": "docker-compose.worker.yml",
-            "current_sha256": "1ac378d539674de39588d8efc2ddb3f18956750b614839157e3f0f865e969446",
+            "current_sha256": "1dd16909165c6b224d5370aa214b5dac27016d513a5d3f3bb246c088d32deec5",
             "previous_sha256": [
+                "1ac378d539674de39588d8efc2ddb3f18956750b614839157e3f0f865e969446",
                 "0b8fd76f0f13149e25842c6f0b8cf036d2b69c9bb39340999fc9d07107215be3",
                 "e81bc65575f6cb9f5cbfafe9aa3a2ebde68ab6d7dada4d9862ac7366ccd4562c",
                 "c6b0ef32d8b3e78b4cae6cb90af44f80d2e56a1eaefc1e8fe9a7867e18de3bf1",

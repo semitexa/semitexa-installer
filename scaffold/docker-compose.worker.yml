@@ -22,9 +22,10 @@
 # server:restart recreates it, which a new queue or package still needs.
 #
 # WORKER_ON_DEMAND=60 is for a small site whose only background work is its
-# schedule: nothing waits in memory (some 50 MB less), and what is due is looked
-# at once a minute. A job starts up to that much later. At most 120: a job with
-# misfirePolicy skip drops what is older.
+# schedule: nothing waits in memory (some 50 MB less). Once a minute one php
+# plans what is due and one runs what is planned, so a job starts up to two
+# minutes late. At most 90: a job with misfirePolicy skip drops what is planned
+# more than two minutes late.
 #
 # The overlays point the app at their services (DB_HOST=mysql, ...). This file
 # cannot name those services itself, because an overlay that is not loaded has
@@ -60,45 +61,31 @@ services:
       - -c
       - |
         # WORKER_ON_DEMAND=<seconds> (the light set's .env has it): where the
-        # schedule is all the work there is, no php waits in memory for it.
-        # Every so many seconds one plans and runs what is due, and ends. As
-        # soon as a package brings a queue to read, worker:run takes over; so it
-        # does with a scheduler from before --until-idle, which would run nothing.
+        # schedule is all the work there is, no php waits in memory for it. The
+        # loops below start one every so many seconds, which plans, or runs what
+        # is due, and ends. As soon as a package brings a queue to read,
+        # worker:run takes over; so it does with a scheduler from before
+        # --until-idle, which would run nothing.
         every=$${WORKER_ON_DEMAND:-0}
         case "$$every" in *[!0-9]*) every=0 ;; esac
+        processes=
         if [ "$$every" -gt 0 ] \
-          && grep -q until-idle vendor/semitexa/scheduler/src/Application/Console/Command/SchedulerWorkCommand.php 2>/dev/null \
-          && lines=$$(php vendor/bin/semitexa worker:processes) \
-          && [ -n "$$lines" ] && ! printf '%s\n' "$$lines" | grep -qv '^[0-9]* scheduler:'; then
-          stopping=
-          pid=
-          trap 'stopping=1; [ -z "$$pid" ] || kill -TERM "$$pid" 2>/dev/null' TERM INT
-          # As in run below: a TERM goes to php, which finishes the job in
-          # hand, and it cuts the pause short.
-          look() {
-            [ -z "$$stopping" ] || return 0
-            "$$@" &
-            pid=$$!
-            [ -z "$$stopping" ] || kill -TERM "$$pid" 2>/dev/null
-            while kill -0 "$$pid" 2>/dev/null; do wait "$$pid"; done
-            pid=
-          }
-          while [ -z "$$stopping" ]; do
-            look php -d memory_limit=${PHP_MEMORY_LIMIT:-512M} vendor/bin/semitexa scheduler:plan
-            for pool in $$(printf '%s\n' "$$lines" | sed -n 's/^[0-9]* scheduler:work //p'); do
-              look php -d memory_limit=${PHP_MEMORY_LIMIT:-512M} vendor/bin/semitexa scheduler:work "$$pool" --until-idle
-            done
-            look sleep "$$every"
-          done
-          exit 0
+          && grep -q until-idle vendor/semitexa/scheduler/src/Application/Console/Command/SchedulerWorkCommand.php 2>/dev/null; then
+          processes=$$(php vendor/bin/semitexa worker:processes) || processes=
+          if printf '%s\n' "$$processes" | grep -qv '^[0-9]* scheduler:'; then
+            processes=
+          else
+            processes=$$(printf '%s\n' "$$processes" | sed -e "s/^[0-9]*/$$every/" -e '/ scheduler:work/s/$$/ --until-idle/')
+          fi
         fi
         # worker:run is the worker: it takes docker stop's TERM itself and
         # hands it to every role. Asked of the file, not of php: a core that
         # has no such command is found without loading it.
-        if [ -f vendor/semitexa/core/src/Application/Console/Command/WorkerRunCommand.php ]; then
+        if [ -z "$$processes" ] && [ -f vendor/semitexa/core/src/Application/Console/Command/WorkerRunCommand.php ]; then
           exec php -d memory_limit=${PHP_MEMORY_LIMIT:-512M} vendor/bin/semitexa worker:run
         fi
-        # A core from before worker:run: the same lines, a php for each.
+        # On demand, or a core from before worker:run: the same lines, a php
+        # for each.
         # Words are split, never globbed: worker:processes prints plain words.
         set -f
         # On TERM: pass it to every run loop below, then wait for them. Each
@@ -138,7 +125,7 @@ services:
             pid=
           done
         }
-        if ! processes=$$(php vendor/bin/semitexa worker:processes); then
+        if [ -z "$$processes" ] && ! processes=$$(php vendor/bin/semitexa worker:processes); then
           # A core without worker:processes, or one that could not list any.
           echo "worker: worker:processes failed; running queue:work on the default queue only (server:restart retries)" >&2
           processes='5 queue:work'

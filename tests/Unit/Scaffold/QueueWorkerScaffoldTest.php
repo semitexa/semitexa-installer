@@ -275,7 +275,7 @@ final class QueueWorkerScaffoldTest extends TestCase
             $command,
         );
         self::assertStringContainsString(
-            'if [ -f vendor/semitexa/core/src/Application/Console/Command/WorkerRunCommand.php ]; then',
+            '[ -f vendor/semitexa/core/src/Application/Console/Command/WorkerRunCommand.php ]; then',
             $command,
             'asked of the file: a core without the command costs no php start to find out',
         );

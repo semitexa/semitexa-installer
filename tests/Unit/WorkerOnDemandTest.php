@@ -46,9 +46,35 @@ final class WorkerOnDemandTest extends TestCase
     public function every_pool_is_looked_at_again_and_again_and_no_php_waits_between(): void
     {
         $this->start(self::SCHEDULE_ONLY, '1');
-        $look = [self::PHP . 'scheduler:plan', self::PHP . 'scheduler:work default --until-idle', self::PHP . 'scheduler:work reports --until-idle'];
 
-        self::assertSame(['vendor/bin/semitexa worker:processes', ...$look, ...$look], $this->calls(7));
+        $calls = array_count_values($this->calls(10));
+        ksort($calls);
+        self::assertSame([self::PHP . 'scheduler:plan', self::PHP . 'scheduler:work default --until-idle', self::PHP . 'scheduler:work reports --until-idle', 'vendor/bin/semitexa worker:processes'], array_keys($calls));
+        self::assertSame(1, $calls['vendor/bin/semitexa worker:processes']);
+        self::assertGreaterThanOrEqual(2, min($calls[self::PHP . 'scheduler:plan'], $calls[self::PHP . 'scheduler:work default --until-idle'], $calls[self::PHP . 'scheduler:work reports --until-idle']));
+    }
+
+    /** A job with misfirePolicy skip is dropped when it is planned two minutes late. */
+    #[Test]
+    public function a_long_job_holds_up_neither_the_planning_nor_the_other_pools(): void
+    {
+        $this->start(self::SCHEDULE_ONLY, '1', "case \"\$*\" in *'work default'*) exec sleep 30 ;; esac");
+
+        $calls = array_count_values($this->calls(8));
+        self::assertSame(1, $calls[self::PHP . 'scheduler:work default --until-idle']);
+        self::assertGreaterThanOrEqual(3, $calls[self::PHP . 'scheduler:plan']);
+        self::assertGreaterThanOrEqual(2, $calls[self::PHP . 'scheduler:work reports --until-idle']);
+    }
+
+    #[Test]
+    public function a_run_that_failed_is_named_in_the_log(): void
+    {
+        $this->start(self::SCHEDULE_ONLY, '1', "case \"\$*\" in *'work default'*) exit 23 ;; esac");
+        $this->calls(7);
+
+        $said = (string) file_get_contents($this->tmp . '/said');
+        self::assertStringContainsString('worker: scheduler:work default --until-idle exited (23); again in 1s', $said);
+        self::assertStringNotContainsString('scheduler:plan', $said);
     }
 
     /** Something has to wait for a queue, so the resident worker does all of it. */
@@ -84,12 +110,13 @@ final class WorkerOnDemandTest extends TestCase
     public function docker_stop_lets_the_job_in_hand_finish_and_starts_nothing_after_it(): void
     {
         $this->start(self::SCHEDULE_ONLY, '60', "case \"\$*\" in *'work default'*) trap 'sleep 1; echo finished >> \"\$WORK_LOG\"; exit 0' TERM; while :; do sleep 0.1; done ;; esac");
-        $this->calls(3);
+        $this->calls(4);
         usleep(300_000);
         posix_kill($this->pid, SIGTERM);
 
         self::assertSame(0, $this->exitCode(), 'it ends by itself, before docker kills it');
-        self::assertSame(['vendor/bin/semitexa worker:processes', self::PHP . 'scheduler:plan', self::PHP . 'scheduler:work default --until-idle', 'finished'], $this->read());
+        self::assertSame('finished', $this->read()[4] ?? null);
+        self::assertCount(5, $this->read());
     }
 
     #[Test]
@@ -115,9 +142,9 @@ final class WorkerOnDemandTest extends TestCase
         chmod($this->tmp . '/bin/php', 0o755);
         @unlink($this->tmp . '/work.log');
         @unlink($this->tmp . '/exit');
-        // A session of its own, so all of it can be ended; the inner shell gets the signal, as from docker's init.
+        // A session of its own, as docker's init gives it: the worker signals its whole group, and all of it can be ended.
         $this->pid = (int) shell_exec(sprintf(
-            'cd %s && PATH=%s:$PATH WORK_LOG=%s %s setsid sh -c \'sh worker.sh & echo $! > pid; wait $!; echo $? > exit\' > /dev/null 2>&1 & echo $!',
+            'cd %s && PATH=%s:$PATH WORK_LOG=%s %s sh -c \'setsid sh worker.sh & echo $! > pid; wait $!; echo $? > exit\' > /dev/null 2> said & echo $!',
             escapeshellarg($this->tmp),
             escapeshellarg($this->tmp . '/bin'),
             escapeshellarg($this->tmp . '/work.log'),

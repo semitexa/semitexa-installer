@@ -214,7 +214,10 @@ final class TheLightSetIsAChoiceTest extends TestCase
         );
 
         $this->cloneOfALightProject();
-        foreach (['./var/database/shop.sqlite', 'var//database/shop.sqlite', '/var/www/html/var/database/shop.sqlite', 'var/run/../database/./shop.sqlite', '../html/var/database/shop.sqlite'] as $same) {
+        @mkdir($this->tmp . '/app/var/database', 0o777, true);
+        file_put_contents($this->tmp . '/app/var/database/shop.sqlite', 'the site');
+        symlink('shop.sqlite', $this->tmp . '/app/var/database/link.sqlite');
+        foreach (['./var/database/shop.sqlite', 'var//database/shop.sqlite', '/var/www/html/var/database/shop.sqlite', 'var/run/../database/./shop.sqlite', '../html/var/database/shop.sqlite', 'var/database/link.sqlite'] as $same) {
             @unlink($this->tmp . '/calls');
             file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\nDB_TEST_SQLITE_PATH={$same}\n");
             // What the caller exports does not reach the containers past .env, so it must not reach the check.
@@ -234,6 +237,16 @@ final class TheLightSetIsAChoiceTest extends TestCase
         file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\n");
         [, , $calls] = $this->launcher('test:run --filter X');
         self::assertStringContainsString('vendor/bin/phpunit', $calls, 'the default is another file');
+    }
+
+    /** A project in /var/www has the container's own path inside its root. */
+    #[Test]
+    public function the_containers_path_is_read_before_this_machines(): void
+    {
+        self::assertSame(1, preg_match('/^project_file_name\(\) \{\n.*?^\}/ms', (string) file_get_contents(self::package() . '/scaffold/bin/semitexa'), $function));
+        foreach (['/var/www/html/var/shop.sqlite', '/var/www/var/shop.sqlite', 'var/shop.sqlite'] as $file) {
+            self::assertSame('/var/www/html/var/shop.sqlite', shell_exec('sh -c ' . escapeshellarg('PROJECT_ROOT=/var/www; ' . $function[0] . '; project_file_name ' . $file)), $file);
+        }
     }
 
     #[Test]
