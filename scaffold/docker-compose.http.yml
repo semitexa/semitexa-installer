@@ -4,7 +4,8 @@
 # extensions, less what only commands use: imagick, pcov, pcntl, composer, git,
 # ssh, node and the compiler. Commands and the worker keep the full image.
 # bin/semitexa loads this file last, after the project's override, so an image
-# an override names stays the commands' one.
+# an override names stays the commands' one. What the site may do in it is in
+# docker-compose.site.yml.
 services:
   app:
     image: ${COMPOSE_PROJECT_NAME}-http

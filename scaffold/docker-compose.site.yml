@@ -1,0 +1,33 @@
+# What the site may do where it has an image of its own (HTTP_IMAGE=http): it
+# starts no program, reads its code and writes only where a site keeps files. A
+# hole in a page then changes no line of the project. You go on editing on your
+# machine, and a command (`make:*`, composer) writes as before.
+#
+# bin/semitexa loads this file before the project's docker-compose.override.yml,
+# which has the last word. A page that writes elsewhere needs its directory there:
+#
+#   services:
+#     app:
+#       volumes:
+#         - ./data:/var/www/html/data
+#
+# and one whose uploads need more than this /tmp gives it another size there
+# (`tmpfs: ["/tmp:size=1g"]`), or `tmpfs: !reset []` and a volume for /tmp.
+services:
+  app:
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - .:/var/www/html:ro
+      - ./var:/var/www/html/var
+      # Compiled pages and maps of the code are PHP: a command runs none the site wrote.
+      - ./var/cache/site:/var/www/html/var/cache
+      # What pages publish for the browser: joined styles, templates of live parts.
+      - ./public/assets/ssr:/var/www/html/public/assets/ssr
+      - ${SEMITEXA_AGENTS_HOST_DIR:-./var/ai-work/agents}:/var/semitexa/agents:ro
+    # Uploads wait here for their request. It is memory, counted in HTTP_MEMORY_LIMIT.
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid,nodev

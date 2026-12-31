@@ -179,6 +179,13 @@ return [
         'preserve_executable' => false,
         'notes' => 'The site in the Dockerfile\'s stage http, without the tools; loaded by bin/semitexa when .env sets HTTP_IMAGE=http. Commands and the worker keep the full image.',
     ],
+    'docker-compose.site.yml' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'What the site may do in an image of its own: its code for reading only, no capabilities, the directories it writes in. Loaded with docker-compose.http.yml, but before the project\'s override, which has the last word.',
+    ],
     'docker-compose.command.yml' => [
         'category' => 'infrastructure',
         'critical' => false,

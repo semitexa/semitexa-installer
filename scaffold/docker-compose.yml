@@ -6,6 +6,7 @@
 #   EVENTS_ASYNC=1  → docker-compose.nats.yml
 #   EDGE_DOMAINS set → docker-compose.edge.yml (Caddy in front, on the internet)
 #   HTTP_IMAGE=http  → docker-compose.http.yml (the site in an image without the tools)
+#                      and docker-compose.site.yml (its code for reading only)
 # A command runs in a container of its own (docker-compose.command.yml).
 services:
   app:
@@ -301,7 +302,8 @@ services:
                  docker-compose.redis.yml docker-compose.nats.yml \
                  docker-compose.ollama.yml docker-compose.worker.yml \
                  docker-compose.edge.yml \
-                 docker-compose.http.yml docker-compose.command.yml \
+                 docker-compose.http.yml docker-compose.site.yml \
+                 docker-compose.command.yml \
                  docker-compose.command-limits.yml \
                  docker-compose.override.yml.example \
                  bin/semitexa

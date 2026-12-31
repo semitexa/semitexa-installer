@@ -141,6 +141,7 @@ cp /installer/scaffold/docker-compose.router.yml           /app/docker-compose.r
 cp /installer/scaffold/docker-compose.router-net.yml       /app/docker-compose.router-net.yml
 # The site's own image (HTTP_IMAGE=http in .env), and a command's own container.
 cp /installer/scaffold/docker-compose.http.yml             /app/docker-compose.http.yml
+cp /installer/scaffold/docker-compose.site.yml             /app/docker-compose.site.yml
 cp /installer/scaffold/docker-compose.command.yml          /app/docker-compose.command.yml
 cp /installer/scaffold/docker-compose.command-limits.yml   /app/docker-compose.command-limits.yml
 # The contents, into the directory: a --force run over a project that has it
@@ -259,6 +260,7 @@ chown "${_uid}:${_gid}" \
     /app/docker-compose.router.yml \
     /app/docker-compose.router-net.yml \
     /app/docker-compose.http.yml \
+    /app/docker-compose.site.yml \
     /app/docker-compose.command.yml \
     /app/docker-compose.command-limits.yml \
     /app/playwright.config.ts \
