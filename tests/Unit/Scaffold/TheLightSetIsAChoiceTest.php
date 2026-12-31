@@ -237,6 +237,12 @@ final class TheLightSetIsAChoiceTest extends TestCase
         file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\n");
         [, , $calls] = $this->launcher('test:run --filter X');
         self::assertStringContainsString('vendor/bin/phpunit', $calls, 'the default is another file');
+
+        // A file beside the project in the container only sounds like the project's own.
+        @unlink($this->tmp . '/calls');
+        file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=/var/database/shop.sqlite\nDB_TEST_SQLITE_PATH=var/database/shop.sqlite\n");
+        [, , $calls] = $this->launcher('test:run --filter X');
+        self::assertStringContainsString('vendor/bin/phpunit', $calls, 'another file, of the same name');
     }
 
     /** A project in /var/www has the container's own path inside its root. */

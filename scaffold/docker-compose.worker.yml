@@ -72,10 +72,10 @@ services:
         if [ "$$every" -gt 0 ] \
           && grep -q until-idle vendor/semitexa/scheduler/src/Application/Console/Command/SchedulerWorkCommand.php 2>/dev/null; then
           processes=$$(php vendor/bin/semitexa worker:processes) || processes=
-          if printf '%s\n' "$$processes" | grep -qv '^[0-9]* scheduler:'; then
+          if printf '%s\n' "$$processes" | grep -qvE '^[0-9]+ scheduler:(plan|work [^ ]+)$$'; then
             processes=
           else
-            processes=$$(printf '%s\n' "$$processes" | sed -e "s/^[0-9]*/$$every/" -e '/ scheduler:work/s/$$/ --until-idle/')
+            processes=$$(printf '%s\n' "$$processes" | sed -e "s/^[0-9]*/$$every/" -e '/ scheduler:work /s/$$/ --until-idle/')
           fi
         fi
         # worker:run is the worker: it takes docker stop's TERM itself and

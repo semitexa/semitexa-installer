@@ -77,13 +77,19 @@ final class WorkerOnDemandTest extends TestCase
         self::assertStringNotContainsString('scheduler:plan', $said);
     }
 
-    /** Something has to wait for a queue, so the resident worker does all of it. */
+    /**
+     * Something has to wait for a queue, so the resident worker does all of it.
+     * So it does with a scheduler command that is neither of the two known here:
+     * its own pause was replaced and it got an option it may not have.
+     */
     #[Test]
-    public function with_a_queue_to_read_the_resident_worker_runs(): void
+    public function with_other_work_than_planning_and_running_the_resident_worker_runs(): void
     {
-        $this->start('60 scheduler:plan\n5 scheduler:work default\n5 mail:work nats mail\n', '60');
-
-        self::assertSame(['vendor/bin/semitexa worker:processes', self::PHP . 'worker:run'], $this->calls(2));
+        foreach (['5 mail:work nats mail', '3600 scheduler:prune old', '5 scheduler:worker-stats', '5 scheduler:work'] as $other) {
+            $this->start("60 scheduler:plan\\n5 scheduler:work default\\n{$other}\\n", '60');
+            self::assertSame(['vendor/bin/semitexa worker:processes', self::PHP . 'worker:run'], $this->calls(2), $other);
+            $this->stop();
+        }
     }
 
     #[Test]

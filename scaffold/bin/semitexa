@@ -5286,8 +5286,14 @@ ${_url_clean}/tests"
         _test_file="$(e2e_compose_val DB_TEST_SQLITE_PATH var/database/semitexa_test.sqlite)"
         _live_name="$(project_file_name "$_live_file")"
         _test_name="$(project_file_name "$_test_file")"
-        # -ef: two names of one file here, a link among them.
-        if [ "$_test_name" = "$_live_name" ] || [ "$PROJECT_ROOT/${_test_name#/var/www/html/}" -ef "$PROJECT_ROOT/${_live_name#/var/www/html/}" ]; then
+        # -ef: two names of one file here, a link among them. A path outside
+        # the project is another machine's (the container's) and has no name here.
+        case "$_test_name $_live_name" in
+            "/var/www/html/"*" /var/www/html/"*) _both="$PROJECT_ROOT/" ;;
+            *) _both='' ;;
+        esac
+        if [ "$_test_name" = "$_live_name" ] \
+            || { [ -n "$_both" ] && [ "$_both${_test_name#/var/www/html/}" -ef "$_both${_live_name#/var/www/html/}" ]; }; then
             error "DB_TEST_SQLITE_PATH ('$_test_file') and DB_SQLITE_PATH ('$_live_file') are the same file."
             error "Tests write into the database they run on. Name another file (the default is var/database/semitexa_test.sqlite)."
             exit 1
