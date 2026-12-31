@@ -31,6 +31,9 @@ services:
       # working in. Without this the suite drops and recreates tables in
       # DB_DATABASE, which is the live one.
       DB_DATABASE: ${DB_TEST_DATABASE:-semitexa_test}
+      # The same on SQLite, where the database is a file: without this the tests
+      # wrote into the site's own.
+      DB_SQLITE_PATH: ${DB_TEST_SQLITE_PATH:-var/database/semitexa_test.sqlite}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       # Passed through from the host, empty by default. An environment that must

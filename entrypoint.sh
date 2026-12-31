@@ -10,13 +10,14 @@ case "$COMMAND" in
         ;;
     help|--help|-h)
         cat <<'EOF'
-Semitexa Ultimate Installer
+Semitexa Installer
 
 Usage:
   docker run --rm -v "$(pwd)":/app semitexa/installer <command>
 
 Commands:
   install [--force]   Scaffold a new Semitexa project into the current directory
+  install --essential The same with the light set for a small site: SQLite, Redis, fewer packages
   help                Show this help
 
 Example:

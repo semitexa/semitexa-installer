@@ -17,6 +17,10 @@ var/test-results/
 # (bench-scaffold-gitignore-runtime).
 var/lock/*
 var/migrations/history/
+# The site's data on SQLite (DB_SQLITE_PATH) and the ledger's file, with the
+# -wal and -shm files beside each: never source, and a commit would publish it.
+var/database/
+var/ledger/
 # The queue worker's live counters (semitexa-core QueueWorker).
 var/queue-stats.json
 var/sitemap/*
