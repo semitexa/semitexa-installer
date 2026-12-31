@@ -181,9 +181,10 @@ final class TheSiteStartsNoProgramTest extends TestCase
                 void *page = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
                 int read_only = mprotect(page, size, PROT_READ), run = mprotect(page, size, PROT_READ | PROT_EXEC);
                 int why = errno;
-                long key = syscall(__NR_pkey_mprotect, page, size, PROT_READ | PROT_EXEC, -1);
+                const char *key = syscall(__NR_pkey_mprotect, page, size, PROT_READ | PROT_EXEC, -1) == 0 ? "made"
+                    : errno == EPERM ? "refused" : errno == ENOSYS ? "unknown" : "failed";
                 void *compiled = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-                printf("%s: read %d run %d%s key %ld compiled %d\n", who, read_only, run, run != 0 && why == EPERM ? " refused" : "", key, compiled != MAP_FAILED);
+                printf("%s: read %d run %d%s key %s compiled %d\n", who, read_only, run, run != 0 && why == EPERM ? " refused" : "", key, compiled != MAP_FAILED);
                 fflush(stdout);
             }
             int main(void)
@@ -198,10 +199,10 @@ final class TheSiteStartsNoProgramTest extends TestCase
             C);
         self::assertSame([0, ''], $this->sh(sprintf('gcc -o %1$s/php-memory %1$s/memory.c', escapeshellarg($this->tmp))));
 
-        self::assertSame(
-            [0, "server: read 0 run 0 key 0 compiled 1\nworker: read 0 run -1 refused key -1 compiled 1\n"],
-            $this->sh(escapeshellarg($this->tmp . '/php-memory')),
-        );
+        [$exit, $said] = $this->sh(escapeshellarg($this->tmp . '/php-memory'));
+        self::assertSame(0, $exit);
+        // Not every kernel for ARM knows the call with a key. A worker is refused it before the kernel is asked.
+        self::assertMatchesRegularExpression("/^server: read 0 run 0 key (made|unknown) compiled 1\nworker: read 0 run -1 refused key refused compiled 1\n$/D", $said); // verify:accept-test-change the server's part differs by kernel, the worker's names its refusal now
     }
 
     /** What the container has mounted for writing is read from the kernel's list, which writes a space as \040. */
