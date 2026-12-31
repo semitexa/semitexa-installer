@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-31T15:09:53+00:00",
+    "generated_at": "2026-12-31T17:58:17+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -302,8 +302,12 @@
         },
         {
             "path": "Dockerfile",
-            "current_sha256": "3bf7c2831f5df6035328e838ba583a58e2cafa1144d94907696a237980b928df",
+            "current_sha256": "8639feec093e1f4e4daf6eba60f7c7f7188c448c264981b870c5b96ff410e6c6",
             "previous_sha256": [
+                "cdb7454960a340f3f5fc846c817ed8927afc86dc58dd93a5673fd4bd0cec518a",
+                "0a9992277a0822d600b13f272126ca50b574ae0388a76ab469f8b90d182dc562",
+                "31485507fbc3f5b8393601db4e737da40042b6c443634ecf7ec83fd406fa1fa8",
+                "3bf7c2831f5df6035328e838ba583a58e2cafa1144d94907696a237980b928df",
                 "7419d3f99e68992a15fb8cd3db9b8d92e920f0abe1f07a9aa4e014eb14cd6c84",
                 "f4615316cfaf7dc32c781f478795152392385e85674d4d0ae39ee03bc2471988",
                 "5154535148549d4ad4e257ec0b576b27c6306c14ea667553f0442ea734510e7e",
@@ -332,8 +336,14 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "3e8afed6c3ff7b3aec70d2d5f2191e5fdc34f20db5347638bbb189bbe3974ed7",
+            "current_sha256": "7034ee2dc1f4fedf7a0b49d2959a43a75d9563d9bc3672605127e658ab965cb2",
             "previous_sha256": [
+                "c31351623a6ac1bb3288587d43688636c1bef711c468b2754e41644d739bc77c",
+                "e63f7ba4fffef4ca09410f159b2ddf390eeaadfa6d4bc15e9e1368fbba67e17d",
+                "68083009ddd2373ba5697b582d0708d3d744f2986adb60045f5ad1397721fcfc",
+                "2e6d52866483a6724558381863f6aa4ff936c19427c3e575bdfe6fbfb223fa31",
+                "1d7258809dd2e3ef88da1aab1c986a3bbcfbb8ca69d79f372d7fc94b1f1ee42e",
+                "3e8afed6c3ff7b3aec70d2d5f2191e5fdc34f20db5347638bbb189bbe3974ed7",
                 "3f1a0c323e588d05cd553a85f62651d59ebdbdbdd903f039e262683c67407cd5",
                 "a942610bcfac0adf18ec3cf3849a8b26f6090ef67d33f635d93af886a17dc587",
                 "236c355e96dbe12a6cc6a0f9b39c153286e7672994bad112b71e0ded45ca1f9f",
@@ -652,8 +662,11 @@
         },
         {
             "path": "docker-compose.http.yml",
-            "current_sha256": "183a106d94be3f54efcc4baaa091d8421d81da0aad3aae43962adc5e14679891",
-            "previous_sha256": [],
+            "current_sha256": "a0b5a0d50a092cfef8b097e335be47f008b0472671eaac0fddce83ad68ff1fe4",
+            "previous_sha256": [
+                "7a83f74c1bcd23b950efdea82ce8bb76996b20231a9319144da4e7b981e202c6",
+                "183a106d94be3f54efcc4baaa091d8421d81da0aad3aae43962adc5e14679891"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": true,
@@ -736,6 +749,18 @@
             "notes": "The local router's labels on the app: its .test domains and port, filled by bin/semitexa on every compose call. Names only the app, which every project runs."
         },
         {
+            "path": "docker-compose.site.yml",
+            "current_sha256": "ceb3aae9b0b758cf88b04524cb5a914ade8a1f0d7aa5d9452001aa0a37bff6f0",
+            "previous_sha256": [
+                "81b256b58b76530784865c8cea15c8b4cb0c1ec586a5bd1081801623ada25e9d"
+            ],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "What the site may do in an image of its own: its code for reading only, no capabilities, the directories it writes in. Loaded with docker-compose.http.yml, but before the project's override, which has the last word."
+        },
+        {
             "path": "docker-compose.test.yml",
             "current_sha256": "9f3a1e0603ae91c708f8388369feba78cd95253c1838bb6ac2d019e6344c64d8",
             "previous_sha256": [
@@ -787,8 +812,9 @@
         },
         {
             "path": "docker-compose.yml",
-            "current_sha256": "e9df1d420f81c8b713f58d44e1b32cb19de7cfcffec480900eac71c5eeb624c3",
+            "current_sha256": "a42809773086416812057ec9030e74bfe6468299c7a9691ca5ea42be910557b3",
             "previous_sha256": [
+                "e9df1d420f81c8b713f58d44e1b32cb19de7cfcffec480900eac71c5eeb624c3",
                 "e1526d7f59b83b4ade5b6fdcf11f91fce3a5183655675be54b2d76d9a6dbae2f",
                 "51cffaf8b62d610d77efc3a95781ee56e6d806abeee2e572d82e8cab89dbab2c",
                 "4bc3d56f0cd1f7c7d443098df0e107f50d6baaec6dd83979ec0c6f12d6920144",

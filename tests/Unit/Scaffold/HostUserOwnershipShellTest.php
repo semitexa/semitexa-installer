@@ -101,12 +101,13 @@ final class HostUserOwnershipShellTest extends TestCase
     {
         $out = $this->shell(
             'find(){ [ -f "$PROJECT_ROOT/.done" ] || echo "$PROJECT_ROOT/var/cache/x"; }; '
-            . 'run_compose(){ echo "COMPOSE $*"; : > "$PROJECT_ROOT/.done"; }; project_ownership_reclaim; echo rc=$?',
+            . 'run_compose(){ echo "COMPOSE${FOR_A_COMMAND:+ for a command} $*"; : > "$PROJECT_ROOT/.done"; }; project_ownership_reclaim; echo rc=$?',
             "SEMITEXA_UID=1000\nSEMITEXA_GID=1000",
         );
 
+        // The site's own container has no capability to give a file away (docker-compose.site.yml).
         self::assertStringContainsString(
-            'COMPOSE run --rm --no-deps -T --user 0:0 app find /var/www/html -xdev -user 0 -exec chown -h 1000:1000 {} +',
+            'COMPOSE for a command run --rm --no-deps -T --user 0:0 app find /var/www/html -xdev -user 0 -exec chown -h 1000:1000 {} +',
             $out,
         );
     }

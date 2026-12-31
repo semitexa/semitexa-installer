@@ -453,6 +453,12 @@ compose_args() {
         _args="$_args -f docker-compose.edge.yml"; _has_overlay=1
     fi
 
+    # What the site may do in an image of its own. Before the override, so a
+    # project can name one more directory its pages write in.
+    if [ -z "${FOR_A_COMMAND:-}" ] && [ -f "$PROJECT_ROOT/docker-compose.site.yml" ] && site_has_its_own_image; then
+        _args="$_args -f docker-compose.site.yml"; _has_overlay=1
+    fi
+
     # Per-operator override — standard Docker Compose convention.
     # Explicit -f overrides compose's auto-discovery, so we must re-include it.
     if [ -f "$PROJECT_ROOT/docker-compose.override.yml" ]; then
@@ -539,7 +545,7 @@ site_image_is_its_own() {
 # the site has to itself, with a command's limits. For what runs a command with a
 # list made earlier.
 command_files() {
-    _cf_files="$(printf '%s' "$1" | sed 's/ -f docker-compose\.http\.yml//')"
+    _cf_files="$(printf '%s' "$1" | sed 's/ -f docker-compose\.\(http\|site\)\.yml//g')"
     _cf_limits="$(command_limits_file)"
     # An empty list is Compose's own, docker-compose.yml.
     [ -z "$_cf_limits" ] || [ -n "$_cf_files" ] || _cf_files='-f docker-compose.yml'
@@ -670,6 +676,7 @@ up_reads_the_files() {
 # does not now.
 docker_takes_the_limits() {
     is_app_running && [ -n "$APP_CONTAINER" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 0
+    site_places || return 1
     # `run` starts a service whose profile is off, and builds its image.
     _dtl_services=" $(run_compose config --services 2>/dev/null | tr '\n' ' ')"
     for _dtl_of in 'HTTP app' 'WORKER worker'; do
@@ -3865,7 +3872,9 @@ project_ownership_reclaim() {
     # missing image by itself (review, installer#145): without the app image
     # loaded, the handover waits, and the start that follows refuses. With it
     # loaded, the run never asks a registry (review, installer#145, round 3).
-    ( _reclaim_no_pull=""
+    # As a command: the site's own container may change the owner of nothing.
+    ( FOR_A_COMMAND=1
+      _reclaim_no_pull=""
       if ! images_built_here; then
           _reclaim_no_pull=1
           if ! _reclaim_missing="$(service_own_image_not_loaded app)" || [ -n "$_reclaim_missing" ]; then
@@ -4595,11 +4604,33 @@ prebuilt_images_ready() {
 # `docker compose up` that, under SEMITEXA_IMAGE_BUILD=off, takes the loaded
 # images as they are and never asks a registry.
 compose_up_loaded() {
+    site_places || return 1
     if images_built_here; then
         run_compose up "$@"
     else
         run_compose up --pull never "$@"
     fi
+}
+
+# The directories the site writes in where its code is mounted for reading only
+# (docker-compose.site.yml). Docker makes a missing one itself, but as root's.
+site_places() {
+    site_has_its_own_image || return 0
+    # Root's own would be of no use to the site: it is whom the services run as.
+    _sp_owner=''
+    [ "$(id -u)" != 0 ] || _sp_owner="$(env_export_compose_context; printf '%s:%s' "$SEMITEXA_UID" "$SEMITEXA_GID")"
+    for _sp_place in var var/cache var/cache/site public public/assets public/assets/ssr; do
+        _sp_path="$PROJECT_ROOT/$_sp_place"
+        [ ! -d "$_sp_path" ] || continue
+        if [ -e "$_sp_path" ] || [ -L "$_sp_path" ]; then
+            error "The site needs a directory $_sp_place, and something else is there: a file, or a link that leads nowhere. Nothing was changed; move it away and run this again."
+            return 1
+        fi
+        mkdir "$_sp_path" || return 0
+        [ -z "$_sp_owner" ] || chown "$_sp_owner" "$_sp_path"
+        # A project the services write in through its group: a umask had taken that from the new one.
+        [ -z "$(find "${_sp_path%/*}" -prune -perm -020)" ] || chmod g+rwx "$_sp_path"
+    done
 }
 
 # The image commands run from, where the site has one of its own: `up` and

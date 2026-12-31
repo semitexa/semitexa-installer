@@ -41,6 +41,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
                 *' --entrypoint true '*)
                     [ -z "$ONLY_ONCE" ] || [ ! -e "$CALLS.probe" ] || NOT_TAKEN=
                     env > "$CALLS.probe"
+                    [ -d var/cache/site ] || touch "$CALLS.made-by-docker"
                     case "$HTTP_MEMORY_LIMIT$HTTP_CPUS$WORKER_MEMORY_LIMIT$WORKER_CPUS" in *[1-9]*) ;; *) NOT_TAKEN=$ANYWAY ;; esac
                     [ -z "$NOT_TAKEN" ] || { printf 'Container shop-run-%s Creating\ncontainer 0123456789ab%s: %s\n' $$ $$ "$NOT_TAKEN" >&2; exit 1; }
                     exit 0 ;;
@@ -196,7 +197,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
     public function a_list_made_for_the_site_becomes_a_commands(): void
     {
         $sh = 'env_val() { [ "$1" = CLI_MEMORY_LIMIT ] && printf %s "$IMAGE" || printf %s "$2"; }' . "\n" . $this->functions('command_limits_file', 'command_files')
-            . "\ncommand_files '-f docker-compose.yml -f a.yml -f docker-compose.http.yml'; echo; command_files ''; echo\n";
+            . "\ncommand_files '-f docker-compose.yml -f docker-compose.site.yml -f a.yml -f docker-compose.http.yml'; echo; command_files ''; echo\n";
 
         self::assertSame("-f docker-compose.yml -f a.yml -f docker-compose.command-limits.yml\n-f docker-compose.yml -f docker-compose.command-limits.yml\n", $this->sh($sh, '1g'));
         self::assertSame("-f docker-compose.yml -f a.yml\n\n", $this->sh($sh, ''));
@@ -403,6 +404,90 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         [, , , $calls] = $this->launcher('server:restart redis', "HTTP_CPUS=64\n", ['NOT_TAKEN' => $refusal]);
         self::assertStringContainsString(' up ', $calls);
         self::assertStringNotContainsString('--entrypoint true', $calls, 'Compose keeps the container of a service until it has the new one');
+    }
+
+    /** Docker makes a missing directory root's, and the site could not write in it. The probe of the limits comes before `up`. */
+    #[Test]
+    public function the_directories_are_there_before_a_container_and_belong_to_whom_it_runs_as(): void
+    {
+        // Root, for whom the launcher gives away what it makes.
+        file_put_contents($this->tmp . '/bin/id', "#!/bin/sh\n[ \"\$1\" = -u ] || [ \"\$1\" = -g ] || exec /usr/bin/id \"\$@\"\necho 0\n");
+        file_put_contents($this->tmp . '/bin/chown', "#!/bin/sh\necho \"\$*\" >> \"\$CALLS.chown\"\n");
+        chmod($this->tmp . '/bin/id', 0o755);
+        chmod($this->tmp . '/bin/chown', 0o755);
+
+        [$exit, , $said, $calls] = $this->launcher('server:restart', "HTTP_IMAGE=http\nHTTP_MEMORY_LIMIT=300m\nSEMITEXA_UID=1234\nSEMITEXA_GID=1235\n");
+
+        self::assertStringContainsString(' up ', $calls, $said);
+        self::assertSame(0, $exit, $said);
+        self::assertFileExists($this->tmp . '/calls.probe');
+        self::assertFileDoesNotExist($this->tmp . '/calls.made-by-docker');
+        $given = (string) file_get_contents($this->tmp . '/calls.chown');
+        foreach (['var/cache/site', 'public', 'public/assets', 'public/assets/ssr'] as $place) {
+            self::assertStringContainsString('1234:1235 ' . $this->tmp . '/app/' . $place . "\n", $given);
+        }
+    }
+
+    /** A project the services write in through its group (setgid): what the launcher makes there is theirs to write too. */
+    #[Test]
+    public function a_new_directory_can_be_written_by_the_group_its_parent_can(): void
+    {
+        mkdir($this->tmp . '/app/var/cache', recursive: true);
+        chmod($this->tmp . '/app/var/cache', 0o2775);
+        chmod($this->tmp . '/app', 0o755);
+
+        $before = umask(0o077);
+        try {
+            [$exit, , $said] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        } finally {
+            umask($before);
+        }
+
+        self::assertSame(0, $exit, $said);
+        // verify:accept-test-change the whole mode is compared now, public's too, so assertDirectoryIsWritable() has nothing to add
+        self::assertSame(0o770, (int) fileperms($this->tmp . '/app/var/cache/site') & 0o777);
+        self::assertSame(0o700, (int) fileperms($this->tmp . '/app/public') & 0o777, 'and only by its owner where the parent is not');
+    }
+
+    /** Docker mounts no file over a directory, and by then the old containers were gone. */
+    #[Test]
+    public function something_else_in_the_place_of_a_directory_stops_the_restart_before_the_site(): void
+    {
+        mkdir($this->tmp . '/app/var/cache', recursive: true);
+        $site = $this->tmp . '/app/var/cache/site';
+
+        self::assertTrue(touch($site));
+        [$exit, $out, $said, $calls] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('The site needs a directory var/cache/site', $out . $said);
+        self::assertStringContainsString(' ps ', $calls);
+        self::assertStringNotContainsString(' down ', $calls);
+
+        unlink($site);
+        self::assertTrue(symlink('/nowhere', $site));
+        [$exit, $out, $said, $calls] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('The site needs a directory var/cache/site', $out . $said);
+        self::assertStringContainsString(' ps ', $calls);
+        self::assertStringNotContainsString(' down ', $calls);
+    }
+
+    /** Its code is mounted for reading only, and Docker makes a missing directory root's. */
+    #[Test]
+    public function a_site_with_an_image_of_its_own_finds_the_directories_it_writes_in(): void
+    {
+        file_put_contents($this->tmp . '/app/docker-compose.override.yml', "services: {app: {hostname: here}}\n");
+        foreach (['HTTP_IMAGE=http' => true, 'HTTP_IMAGE=' => false] as $env => $there) {
+            foreach (['server:restart app', 'server:restart'] as $command) {
+                exec('rm -rf ' . escapeshellarg($this->tmp . '/app/public') . ' ' . escapeshellarg($this->tmp . '/app/var/cache'));
+                [, , , $calls] = $this->launcher($command, $env . "\n");
+                self::assertStringContainsString(' up ', $calls, $command);
+                self::assertSame($there, is_dir($this->tmp . '/app/public/assets/ssr'), "{$env}, {$command}");
+                self::assertSame($there, is_dir($this->tmp . '/app/var/cache/site'), "{$env}, {$command}");
+                // The project's override comes after what the site may do and before the image.
+                self::assertSame($there ? 1 : 0, preg_match('/ -f docker-compose\.site\.yml (?:-f \S+ )*?-f docker-compose\.override\.yml (?:-f \S+ )*?-f docker-compose\.http\.yml .*\bup /', $calls), $calls);
+            }
+        }
     }
 
     /** Compose reads every service before it answers about one. */

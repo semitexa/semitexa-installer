@@ -201,6 +201,137 @@ RUN mkdir -p /parts/usr/local/lib/php /parts/usr/local/etc/php \
         find /parts -name "$name.so" -delete -o -name "*-$name.ini" -delete; \
     done
 
+# What a page may not do, asked of the kernel: a setting of PHP names functions,
+# and Swoole starts programs by methods (Process::exec, Coroutine\System::exec).
+# This library, loaded into php by LD_PRELOAD, works before the first line of PHP:
+# - php and every fork of it are refused execve and execveat;
+# - a fork, and so every worker, writes only in what this container has mounted
+#   for writing, whichever way it names the file: a command that runs beside the
+#   site can write in the project, and the site sees its processes (Landlock);
+# - a fork loads no library: Pdo\Sqlite::loadExtension() is dl() by another name.
+#   Nor does it make memory it has written one to be run, which is why OPcache's
+#   JIT, if a project turns it on, stays off here.
+# Nothing takes it off again. Forks go on, so the server has its workers. A shell
+# in front of php (`sh -c "...; php server.php"`) is left alone.
+RUN printf '%s\n' \
+    '#include <errno.h>' \
+    '#include <fcntl.h>' \
+    '#include <pthread.h>' \
+    '#include <stddef.h>' \
+    '#include <stdio.h>' \
+    '#include <string.h>' \
+    '#include <unistd.h>' \
+    '#include <linux/audit.h>' \
+    '#include <linux/filter.h>' \
+    '#include <linux/landlock.h>' \
+    '#include <linux/seccomp.h>' \
+    '#include <sys/mman.h>' \
+    '#include <sys/prctl.h>' \
+    '#include <sys/stat.h>' \
+    '#include <sys/syscall.h>' \
+    '#if defined(__x86_64__)' \
+    '# define ARCH AUDIT_ARCH_X86_64' \
+    '#elif defined(__aarch64__)' \
+    '# define ARCH AUDIT_ARCH_AARCH64' \
+    '#elif defined(__arm__)' \
+    '# define ARCH AUDIT_ARCH_ARM' \
+    '#else' \
+    '# define ARCH 0' \
+    '#endif' \
+    '#ifndef __NR_mmap' \
+    '# define __NR_mmap __NR_mmap2' \
+    '#endif' \
+    '#define CALL(field) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, field))' \
+    '#define WHEN(test, value, yes, no) BPF_JUMP(BPF_JMP | BPF_K | test, value, yes, no)' \
+    '#define ANSWER(what) BPF_STMT(BPF_RET | BPF_K, what)' \
+    'static int places = -1;' \
+    'static int filter(struct sock_filter *rules, size_t bytes)' \
+    '{' \
+    '    struct sock_fprog program = { bytes / sizeof *rules, rules };' \
+    '    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);' \
+    '}' \
+    '/* Mountinfo writes a space, a tab, a newline and a backslash (92) as three octal digits after a backslash. */' \
+    'static int may_be_written(char *path)' \
+    '{' \
+    '    char *to = path;' \
+    '    for (const char *from = path; *from != 0; from++) {' \
+    '        int escaped = *from == 92 && strspn(from + 1, "01234567") >= 3;' \
+    '        *to++ = escaped ? (from[1] - 48) * 64 + (from[2] - 48) * 8 + from[3] - 48 : *from;' \
+    '        if (escaped) from += 3;' \
+    '    }' \
+    '    *to = 0;' \
+    '    size_t top = strcspn(path + 1, "/");' \
+    '    return !(top == 4 && strncmp(path, "/proc", 5) == 0) && !(top == 3 && strncmp(path, "/sys", 4) == 0);' \
+    '}' \
+    'static void writable_places(void)' \
+    '{' \
+    '    const __u64 file = LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_TRUNCATE;' \
+    '    const __u64 all = file | LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_MAKE_CHAR' \
+    '        | LANDLOCK_ACCESS_FS_MAKE_DIR | LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_MAKE_SOCK | LANDLOCK_ACCESS_FS_MAKE_FIFO' \
+    '        | LANDLOCK_ACCESS_FS_MAKE_BLOCK | LANDLOCK_ACCESS_FS_MAKE_SYM | LANDLOCK_ACCESS_FS_REFER;' \
+    '    long version = syscall(__NR_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);' \
+    '    /* Before the second version no file could be renamed into another directory. */' \
+    '    const __u64 known = version > 2 ? all : all & ~LANDLOCK_ACCESS_FS_TRUNCATE;' \
+    '    struct landlock_ruleset_attr asked = { .handled_access_fs = known };' \
+    '    FILE *mounts = version > 1 ? fopen("/proc/self/mountinfo", "re") : NULL;' \
+    '    if (mounts == NULL || (places = syscall(__NR_landlock_create_ruleset, &asked, sizeof asked, 0)) == -1)' \
+    '        fputs("[Semitexa] this kernel has no Landlock (5.19 has): a page can write through a command that runs beside it\n", stderr);' \
+    '    char line[4096], path[1024], mode[8];' \
+    '    while (places != -1 && fgets(line, sizeof line, mounts) != NULL) {' \
+    '        if (sscanf(line, "%*s %*s %*s %*s %1023s %7[^, ]", path, mode) != 2 || strcmp(mode, "rw") != 0) continue;' \
+    '        if (!may_be_written(path)) continue;' \
+    '        struct landlock_path_beneath_attr place = { .parent_fd = open(path, O_PATH | O_CLOEXEC) };' \
+    '        struct stat is;' \
+    '        if (place.parent_fd == -1) continue;' \
+    '        place.allowed_access = fstat(place.parent_fd, &is) == 0 && S_ISDIR(is.st_mode) ? known : known & file;' \
+    '        if (syscall(__NR_landlock_add_rule, places, LANDLOCK_RULE_PATH_BENEATH, &place, 0) != 0) perror(path);' \
+    '        close(place.parent_fd);' \
+    '    }' \
+    '    if (mounts != NULL) fclose(mounts);' \
+    '}' \
+    'static void in_a_fork(void)' \
+    '{' \
+    '    static int done;' \
+    '    if (done++) return;' \
+    '    /* A file mapped to be run is a library: dlopen, by whatever name PHP gives it. One that asks to be */' \
+    '    /* changed in place is mapped to be written, and made one to be run after. Compiled expressions (PCRE) */' \
+    '    /* get memory of no file, for both from the start. */' \
+    '    struct sock_filter rules[] = {' \
+    '        CALL(nr), WHEN(BPF_JEQ, __NR_mprotect, 4, 0), WHEN(BPF_JEQ, __NR_pkey_mprotect, 3, 0), WHEN(BPF_JEQ, __NR_mmap, 0, 5),' \
+    '        CALL(args[3]), WHEN(BPF_JSET, MAP_ANONYMOUS, 3, 0),' \
+    '        CALL(args[2]), WHEN(BPF_JSET, PROT_EXEC, 0, 1),' \
+    '        ANSWER(SECCOMP_RET_ERRNO | EPERM), ANSWER(SECCOMP_RET_ALLOW),' \
+    '    };' \
+    '    if ((places != -1 && syscall(__NR_landlock_restrict_self, places, 0) != 0) || filter(rules, sizeof rules) != 0)' \
+    '        perror("[Semitexa] the kernel did not take the limits of a worker");' \
+    '}' \
+    '__attribute__((constructor)) static void guard(void)' \
+    '{' \
+    '    char self[256];' \
+    '    ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);' \
+    '    self[length > 0 ? length : 0] = 0;' \
+    '    const char *name = strrchr(self, 47);' \
+    '    if (name != NULL && strncmp(name + 1, "php", 3) != 0) return;' \
+    '    /* A call by the numbers of another architecture (i386, x32) is refused whole. */' \
+    '    struct sock_filter rules[] = {' \
+    '        CALL(arch), WHEN(BPF_JEQ, ARCH, 0, 4),' \
+    '        CALL(nr), WHEN(BPF_JGE, 0x40000000, 2, 0),' \
+    '        WHEN(BPF_JEQ, __NR_execve, 1, 0), WHEN(BPF_JEQ, __NR_execveat, 0, 1),' \
+    '        ANSWER(SECCOMP_RET_ERRNO | EPERM), ANSWER(SECCOMP_RET_ALLOW),' \
+    '    };' \
+    '    if (ARCH == 0 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || filter(rules, sizeof rules) != 0) {' \
+    '        fputs("[Semitexa] no filter for this processor or kernel: a page can still start a program by Swoole\n", stderr);' \
+    '        return;' \
+    '    }' \
+    '    writable_places();' \
+    '    pthread_atfork(NULL, NULL, in_a_fork);' \
+    '}' \
+    > /tmp/site-guard.c \
+    && mkdir -p /parts/usr/local/lib/semitexa \
+    && gcc -Os -Wall -Wextra -Werror -shared -fPIC -s -o /parts/usr/local/lib/semitexa/site-guard.so /tmp/site-guard.c \
+    && printf 'disable_functions=exec,shell_exec,system,passthru,popen,proc_open,pcntl_exec,dl\nopcache.jit=disable\n' \
+        > /parts/usr/local/etc/php/conf.d/zz-semitexa-site.ini
+
 # The same release as `cli`: an extension loads only into the PHP it was built for.
 FROM php:8.4.28-cli-alpine AS http
 COPY --from=http-parts /parts/ /
@@ -213,6 +344,7 @@ RUN apk add --no-cache icu-data-full \
     && php -r 'exit(extension_loaded("swoole") && extension_loaded("pdo_mysql") && extension_loaded("intl") ? 0 : 1);' \
     && addgroup -g 1000 -S semitexa \
     && adduser -u 1000 -S -G semitexa -h /var/www/html semitexa
+ENV LD_PRELOAD=/usr/local/lib/semitexa/site-guard.so
 WORKDIR /var/www/html
 USER semitexa
 CMD ["php", "server.php"]
