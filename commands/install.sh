@@ -1,6 +1,8 @@
 #!/bin/sh
 # semitexa/installer — install command
-# Scaffolds a new Semitexa Ultimate project into /app (host bind-mount).
+# Scaffolds a new Semitexa project into /app (host bind-mount): the full set
+# (semitexa/ultimate), or with --essential the light one for a small site
+# (semitexa/essential).
 #
 # Exit codes:
 #   0  Success
@@ -31,9 +33,15 @@ error()   { printf "${C_RED}[ERROR]${C_RESET} %s\n" "$*" >&2; }
 
 # ── Parse flags ─────────────────────────────────────────────────────────────
 FORCE=0
+ESSENTIAL=0
 for _arg in "$@"; do
-    case "$_arg" in --force|-f) FORCE=1 ;; esac
+    case "$_arg" in
+        --force|-f)  FORCE=1 ;;
+        --essential) ESSENTIAL=1 ;;
+    esac
 done
+SKELETON_TITLE="Semitexa Ultimate"
+[ "$ESSENTIAL" -eq 0 ] || SKELETON_TITLE="Semitexa Essential"
 
 # ── 1. Validate /app ─────────────────────────────────────────────────────────
 if [ ! -d /app ]; then
@@ -107,7 +115,7 @@ if [ -e /app/composer.lock ] || [ -L /app/composer.lock ]; then
 fi
 
 # ── 3. Copy scaffold files ───────────────────────────────────────────────────
-info "Scaffolding Semitexa Ultimate project..."
+info "Scaffolding a ${SKELETON_TITLE} project..."
 
 cp /installer/scaffold/Dockerfile                          /app/Dockerfile
 cp /installer/scaffold/docker-compose.yml                  /app/docker-compose.yml
@@ -179,6 +187,16 @@ cat > /app/.env <<EOF
 SEMITEXA_APP_ID=${_app_id}
 EOF
 
+# The light set. The first start fetches the skeleton .env names (the setup
+# service of docker-compose.yml) and starts the containers the settings ask
+# for, so both are in .env before it. .env.essential is the project's own copy,
+# committed: a clone has no .env, and bin/semitexa makes it from this file.
+if [ "$ESSENTIAL" -eq 1 ]; then
+    [ -e /app/.env.essential ] || [ -L /app/.env.essential ] || cp /installer/commands/essential.env /app/.env.essential
+    printf '\n# The skeleton the first start fetches.\nSEMITEXA_SKELETON=essential\n\n' >> /app/.env
+    cat /app/.env.essential >> /app/.env
+fi
+
 success "Scaffold files written."
 
 # ── 6. Fix permissions & ownership ──────────────────────────────────────────
@@ -231,6 +249,9 @@ chown "${_uid}:${_gid}" \
 # The agent docs with -h: one may be a symlink the project keeps, and plain
 # chown follows it, which fails on a dangling link and stops the install.
 chown -h "${_uid}:${_gid}" /app/AGENTS.md /app/AGENTS_DOCTRINE.md /app/AI_CONTEXT.md /app/AI_ENTRY.md /app/AI_REFERENCE.md /app/CLAUDE.md
+if [ "$ESSENTIAL" -eq 1 ]; then
+    chown -h "${_uid}:${_gid}" /app/.env.essential
+fi
 
 success "File ownership set to ${_uid}:${_gid}."
 
@@ -238,7 +259,7 @@ success "File ownership set to ${_uid}:${_gid}."
 printf "\n"
 printf "${C_GREEN}${C_BOLD}"
 printf "╔══════════════════════════════════════════════════════╗\n"
-printf "║        Semitexa Ultimate — Installation Complete     ║\n"
+printf "║  %-50s  ║\n" "${SKELETON_TITLE}: installation complete"
 printf "╚══════════════════════════════════════════════════════╝\n"
 printf "${C_RESET}\n"
 

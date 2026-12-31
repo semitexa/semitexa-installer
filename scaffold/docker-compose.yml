@@ -133,8 +133,9 @@ services:
     volumes:
       - .:/var/www/html
     working_dir: /var/www/html
-    # Bootstrap the project on first `docker compose up`: fetch the full
-    # semitexa/ultimate skeleton via composer, install dependencies, and copy
+    # Bootstrap the project on first `docker compose up`: fetch the skeleton
+    # (semitexa/ultimate, or semitexa/essential where .env has
+    # SEMITEXA_SKELETON=essential) via composer, install dependencies, and copy
     # the result into the bind mount while preserving installer-owned files
     # (Dockerfile, docker-compose*.yml, .env*, bin/semitexa). The marker file
     # at var/install/bootstrap-complete.json makes the run idempotent.
@@ -147,11 +148,19 @@ services:
         MARKER_PATH="$$TARGET_DIR/var/install/bootstrap-complete.json"
         COPYING_PATH="$$TARGET_DIR/var/install/bootstrap-copying"
         LOG_PATH="$$TARGET_DIR/var/log/install-bootstrap.log"
-        PACKAGE_NAME=semitexa/ultimate
-        # Empty: the latest stable release. A version pins the install to that
-        # release (SEMITEXA_ULTIMATE_VERSION in .env) — what an upgrade check
-        # needs to begin from the release before the newest one.
-        PACKAGE_VERSION="$${SEMITEXA_ULTIMATE_VERSION:-}"
+        # The version, empty: the latest stable release. One set in .env pins
+        # the install to that release — what an upgrade check needs to begin
+        # from the release before the newest one.
+        case "$${SEMITEXA_SKELETON:-ultimate}" in
+          essential)
+            PACKAGE_NAME=semitexa/essential
+            PACKAGE_VERSION="$${SEMITEXA_ESSENTIAL_VERSION:-}"
+            ;;
+          *)
+            PACKAGE_NAME=semitexa/ultimate
+            PACKAGE_VERSION="$${SEMITEXA_ULTIMATE_VERSION:-}"
+            ;;
+        esac
         BOOTSTRAP_VERSION=1
 
         log() {
@@ -227,7 +236,14 @@ services:
 
         rm -rf "$$TEMP_DIR"
 
-        log "step 1/6 create project skeleton ($${PACKAGE_VERSION:-latest stable})"
+        # Asked only here, where the skeleton is fetched: a project that is
+        # already in place starts whatever the setting says.
+        case "$${SEMITEXA_SKELETON:-ultimate}" in
+          ultimate|essential) ;;
+          *) fail "SEMITEXA_SKELETON is ultimate or essential, not $$SEMITEXA_SKELETON" ;;
+        esac
+
+        log "step 1/6 create project skeleton ($$PACKAGE_NAME, $${PACKAGE_VERSION:-latest stable})"
         composer create-project "$$PACKAGE_NAME" "$$TEMP_DIR" $${PACKAGE_VERSION:+"$$PACKAGE_VERSION"} \
           --no-install --no-dev --no-interaction --prefer-dist \
           || fail "composer create-project failed"

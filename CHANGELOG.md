@@ -7,6 +7,12 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
+## Unreleased
+
+### Added
+- `install --essential` makes a project of the light set, `semitexa/essential`: pages on SQLite and Redis, ten Semitexa packages, no MySQL and no NATS container. It writes `.env.essential` with the settings that make it light. Commit that file: where a clone has no `.env`, `bin/semitexa server:start` makes it from there. Without the option an installation is the full set, as before.
+- `SEMITEXA_ESSENTIAL_VERSION` in `.env` pins the first start of a light project to one release, as `SEMITEXA_ULTIMATE_VERSION` does for the full set.
+
 ## 2026.12.31.0130 — 2026-12-31
 
 ### Added

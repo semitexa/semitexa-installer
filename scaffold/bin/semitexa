@@ -1719,6 +1719,15 @@ local_app_reconcile() {
         return 0
     fi
 
+    # A clone of a light project (semitexa/essential): .env is not committed,
+    # the settings that make it light are, in .env.essential. Without them the
+    # clone would start MySQL and NATS and look for its data there. Never over
+    # an .env that is here, a dangling link included.
+    if [ ! -e "$_env_file" ] && [ ! -L "$_env_file" ] && [ -f "$PROJECT_ROOT/.env.essential" ]; then
+        cp "$PROJECT_ROOT/.env.essential" "$_env_file"
+        info "Made .env from .env.essential: this project runs on SQLite and Redis."
+    fi
+
     # Only under the lock: an allocation reading an entry while it is removed
     # would stop on the file that went away, and one whose entry was just
     # replaced would lose it. Tried once: when it is held, by another start
