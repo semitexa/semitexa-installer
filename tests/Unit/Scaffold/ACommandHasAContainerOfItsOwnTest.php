@@ -39,7 +39,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
                 *' image inspect '*) [ -z "$NO_IMAGE" ] || exit 1 ;;
                 *' events '*) printf '%s' "$OOM" ;;
                 *' config --images '*) echo shop-app ;;
-                *' config '*) if [ -n "$CONFIG" ]; then cat "$CONFIG"; else printf 'name: shop\nservices:\n  app:\n    build:\n      context: .\n'; fi ;;
+                *' config '*) if [ -n "$CONFIG" ]; then sed "s/@FILE@/${SITE_DOCKERFILE:-Dockerfile}/" "$CONFIG"; else printf 'name: shop\nservices:\n  app:\n    build:\n      context: .\n'; fi ;;
                 *' run '*)
                     env | grep '^SEMITEXA_APP_\|^SEMITEXA_CLI_\|^HTTP_\|^CLI_\|^WORKER_MEMORY_' | sort > "$CALLS.env"
                     echo "the command's answer"
@@ -118,6 +118,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
     {
         yield 'a Dockerfile with the stage' => ["services: {app: {build: {dockerfile: Dockerfile.own}}}\n", "    build:\n      context: %s\n      dockerfile: Dockerfile.own\n", true];
         yield 'one without it' => ["services: {app: {build: {dockerfile: Dockerfile.none}}}\n", "    build:\n      context: %s\n      dockerfile: Dockerfile.none\n", false];
+        yield 'one without it, named in .env.default' => ["services: {app: {build: {dockerfile: \"\${SITE_DOCKERFILE:-Dockerfile}\"}}}\n", "    build:\n      context: %s\n      dockerfile: @FILE@\n", false];
         yield 'another stage' => ["services: {app: {build: {target: runtime}}}\n", "    build:\n      context: %s\n      dockerfile: Dockerfile\n      target: runtime\n", false];
         yield 'written in the file itself' => ["services: {app: {build: {dockerfile_inline: FROM x}}}\n", "    build:\n      context: %s\n      dockerfile_inline: FROM x\n", false];
         yield 'nothing about the build' => ["services: {app: {environment: {A: b}}}\n", '', true];
@@ -131,6 +132,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         file_put_contents($this->tmp . '/app/docker-compose.override.yml', $override);
         file_put_contents($this->tmp . '/app/Dockerfile.own', "FROM php:8.4-cli AS http\n");
         file_put_contents($this->tmp . '/app/Dockerfile.none', "FROM php:8.4-cli AS runtime\n");
+        file_put_contents($this->tmp . '/app/.env.default', "\nSITE_DOCKERFILE=Dockerfile.none\n", FILE_APPEND);
         file_put_contents($this->tmp . '/config', "name: shop\nservices:\n  worker:\n    build:\n      target: runtime\n  app:\n" . sprintf($build, $this->tmp . '/app'));
         [, , , $calls] = $this->launcher('orm:status', "HTTP_IMAGE=http\n", ['CONFIG' => $this->tmp . '/config']);
 

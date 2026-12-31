@@ -174,6 +174,8 @@ docker_is_rootless() {
 # place behind the site where the processor or the memory is short. For the
 # site these names are unset, and the file reads HTTP_MEMORY_LIMIT and HTTP_CPUS.
 command_limits_export() {
+    # override_says_of asks for the settings, and this asks override_says_of.
+    [ -z "${OVERRIDE_IS_ASKED:-}" ] || return 0
     unset SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
     SEMITEXA_CLI_MEMORY="${CLI_MEMORY_LIMIT:-0}"
     SEMITEXA_CLI_CPUS="${CLI_CPUS:-0}"
@@ -286,6 +288,10 @@ override_says_of() {
     _oso_files="$(FOR_A_COMMAND=1; SEMITEXA_APP_CONTAINER=''; compose_args)"
     (
         cd "$PROJECT_ROOT" || exit 0
+        # With the settings Compose has when it builds and starts: the override
+        # may name its Dockerfile by one of .env.default.
+        OVERRIDE_IS_ASKED=1
+        env_export_compose_context
         SEMITEXA_APP_MEMORY=0 SEMITEXA_APP_CPUS=0 WORKER_MEMORY_LIMIT=0 WORKER_CPUS=0
         export SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS WORKER_MEMORY_LIMIT WORKER_CPUS
         # shellcheck disable=SC2086 # both are lists of words
