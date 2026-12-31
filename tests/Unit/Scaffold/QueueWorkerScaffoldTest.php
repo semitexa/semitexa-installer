@@ -387,7 +387,7 @@ final class QueueWorkerScaffoldTest extends TestCase
     {
         $script = (string) file_get_contents($this->root . '/bin/semitexa');
         $functions = '';
-        foreach (['compose_args', 'compose_all_args', 'compose_write_worker_env'] as $function) {
+        foreach (['compose_args', 'site_has_its_own_image', 'site_image_is_its_own', 'compose_all_args', 'compose_write_worker_env'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must still exist in bin/semitexa");
             $functions .= ($m[0] ?? '') . "\n";
         }

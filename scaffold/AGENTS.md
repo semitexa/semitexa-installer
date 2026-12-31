@@ -257,8 +257,8 @@ Backlog questions ("show ideas", "what's next", "backlog health"…) and the com
 - Calling a **new** API of another `semitexa/*` package? Put a floor on **that package** — the one that owns the API, not core by habit: `"semitexa/<provider>": ">=<release that first shipped it>"`. Internal deps are `*` by default, and `*` cannot say "at least" — a consumer installing one package beside an older pinned provider got a resolution composer accepted and a worker that died on a missing class. Nothing rewrites a floor afterwards; it is a fact about the code, not about the current release.
 - Do **not** add per-module PSR-4 entries to root `composer.json` — modules autoload from `src/modules/`.
 - Do **not** add routes outside a module — `App\` is not discovered for routes.
+- Do **not** draw pictures or start processes in a request (`AGENTS_DOCTRINE.md` §8).
 - Do **not** treat any document as the backlog (§5). Doc mining is opt-in only.
-- Do **not** impersonate Semitexa. First-person is fine; third-person runtime roleplay is not.
 - Do **not** create placeholder epics/tasks (`ep-a`, title `test`/`tmp`/`foo`). Push back for real id / title / goal.
 - Do **not** hard-delete epics/tasks. Retirement is `status=discarded`. `var/ai-work/` stays append-only.
 - Do **not** render the backlog without a stated scope.

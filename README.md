@@ -33,6 +33,18 @@ The settings that make it light are in `.env.essential`. Commit it: `.env` is no
 
 Prerequisites: Docker with Compose v2 and a user in the `docker` group. No PHP or Composer on the host. Documentation: https://semitexa.com/docs
 
+### The site, the worker and commands
+
+Each runs in containers of its own, so what one takes of memory and of the processor is not the others':
+
+| Part | Image | Limits in `.env` | How long it lives |
+|---|---|---|---|
+| The site | `http` (about 210 MB) with `HTTP_IMAGE=http`, else the full one | `HTTP_MEMORY_LIMIT`, `HTTP_CPUS` | until `server:stop` |
+| The worker | the full one (about 850 MB) | `WORKER_MEMORY_LIMIT`, `WORKER_CPUS` | until `server:stop`; with `WORKER_ON_DEMAND` php comes only when there is work |
+| A command | the full one | `CLI_MEMORY_LIMIT`, `CLI_CPUS` | while it runs |
+
+Both images are stages of the project's one `Dockerfile` and have the same PHP and Swoole. A new project has `HTTP_IMAGE=http` and `CLI_MEMORY_LIMIT=75%`; `.env.default` says what each setting does.
+
 ## Purpose
 
 Packages the project scaffold and installation logic into a standalone Docker image. Running the container against an empty directory produces a ready-to-run Semitexa project with Docker Compose configuration, environment defaults, and application entrypoints.

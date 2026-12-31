@@ -5,6 +5,8 @@
 #   REDIS_HOST set  → docker-compose.redis.yml
 #   EVENTS_ASYNC=1  → docker-compose.nats.yml
 #   EDGE_DOMAINS set → docker-compose.edge.yml (Caddy in front, on the internet)
+#   HTTP_IMAGE=http  → docker-compose.http.yml (the site in an image without the tools)
+# A command runs in a container of its own (docker-compose.command.yml).
 services:
   app:
     build: .
@@ -35,6 +37,17 @@ services:
       # port to the network, e.g. to test on a phone.
       - "${SWOOLE_BIND:-127.0.0.1}:${SWOOLE_PORT:-8080}:${SWOOLE_PORT:-8080}"
     restart: unless-stopped
+    # The site's share of the machine: HTTP_MEMORY_LIMIT and HTTP_CPUS in .env,
+    # 0 being no limit. A command starts from this service too, in a container
+    # of its own, with limits of its own (docker-compose.command-limits.yml):
+    # for it bin/semitexa sets these two to 0, and with the SEMITEXA_APP_* names
+    # lets the site go first where the processor or the memory is short. No swap
+    # past the limit: a site that swaps is slower than one started again.
+    mem_limit: ${HTTP_MEMORY_LIMIT:-0}
+    memswap_limit: ${HTTP_MEMORY_LIMIT:-0}
+    cpus: ${HTTP_CPUS:-0}
+    cpu_shares: ${SEMITEXA_APP_CPU_SHARES:-0}
+    oom_score_adj: ${SEMITEXA_APP_OOM_SCORE:-0}
     # Docker kills the container 10 s after asking it to stop, which is as long
     # as a stopping worker waits for its requests (SWOOLE_MAX_WAIT_TIME, 10):
     # the kill landed on the master's shutdown and the last log lines and
@@ -288,6 +301,8 @@ services:
                  docker-compose.redis.yml docker-compose.nats.yml \
                  docker-compose.ollama.yml docker-compose.worker.yml \
                  docker-compose.edge.yml \
+                 docker-compose.http.yml docker-compose.command.yml \
+                 docker-compose.command-limits.yml \
                  docker-compose.override.yml.example \
                  bin/semitexa
         do

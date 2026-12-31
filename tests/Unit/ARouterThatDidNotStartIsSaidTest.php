@@ -27,6 +27,7 @@ final class ARouterThatDidNotStartIsSaidTest extends TestCase
         set -e
         C_BOLD= C_CYAN= C_GREEN= C_YELLOW= C_RESET= UP=0 AGAIN=0 RENDER=0 MODE=dns
         info() { printf 'INFO %s\n' "$*"; }; success() { printf 'OK %s\n' "$*"; }; warn() { printf 'WARN %s\n' "$*"; }; error() { printf 'ERROR %s\n' "$*"; }
+        site_has_its_own_image() { false; }; site_limits_unread() { :; }
         router_mode_get() { printf %s "$MODE"; }; router_mode_set() { MODE="$1"; }
         router_check_before_rebind() { :; }; router_ensure_loopback_network() { :; }; router_reconnect_all() { :; }
         router_render() { [ "$RENDER" = 0 ] || echo 'a file was not written'; return "$RENDER"; }; router_generate_proxy_config() { :; }

@@ -77,7 +77,8 @@ final class AppPortStaysOnThisMachineTest extends TestCase
             $code = rtrim((string) preg_replace('/\s+#.*$|^\s*#.*$/', '', $line));
             if (preg_match('/^(\s*)(?:-\s+)?(["\']?)ports\2\s*:\s*(.*)$/', $code, $m) === 1) {
                 $indent = null;
-                $rest = trim($m[3]);
+                // A command's container takes the app service's ports away.
+                $rest = trim($m[3]) === '!reset []' ? '[]' : trim($m[3]);
                 if ($rest === '') {
                     $indent = strlen($m[1]);
                 } elseif (preg_match('/^\[(.*)\]$/', $rest, $flow) === 1) {

@@ -22,10 +22,12 @@
 # server:restart recreates it, which a new queue or package still needs.
 #
 # WORKER_ON_DEMAND=60 is for a small site whose only background work is its
-# schedule: nothing waits in memory (some 50 MB less). Once a minute one php
-# plans what is due and one runs what is planned, so a job starts up to two
-# minutes late. At most 90: a job with misfirePolicy skip drops what is planned
-# more than two minutes late.
+# schedule and its pictures: nothing waits in memory (some 50 MB less). Once a
+# minute one php plans what is due and one runs what is planned, so a job
+# starts up to two minutes late. At most 90: a job with misfirePolicy skip drops
+# what is planned more than two minutes late. A picture is not kept waiting: the
+# upload leaves a file in var/run/work (core's WorkWaits), and media:work starts
+# within a second or two.
 #
 # The overlays point the app at their services (DB_HOST=mysql, ...). This file
 # cannot name those services itself, because an overlay that is not loaded has
@@ -54,6 +56,15 @@ services:
     volumes:
       - .:/var/www/html
     restart: unless-stopped
+    # The worker's share of the machine, for all its roles together; 0 is no
+    # limit. A role that takes more is ended, named in the log and started
+    # again; the site is in another container. Where the processor or the
+    # memory is short, the site goes first.
+    mem_limit: ${WORKER_MEMORY_LIMIT:-0}
+    memswap_limit: ${WORKER_MEMORY_LIMIT:-0}
+    cpus: ${WORKER_CPUS:-0}
+    cpu_shares: 512
+    oom_score_adj: 300
     deploy:
       replicas: ${WORKER_REPLICAS:-1}
     command:
@@ -61,21 +72,25 @@ services:
       - -c
       - |
         # WORKER_ON_DEMAND=<seconds> (the light set's .env has it): where the
-        # schedule is all the work there is, no php waits in memory for it. The
-        # loops below start one every so many seconds, which plans, or runs what
-        # is due, and ends. As soon as a package brings a queue to read,
-        # worker:run takes over; so it does with a scheduler from before
-        # --until-idle, which would run nothing.
+        # schedule and the pictures are all the work there is, no php waits in
+        # memory for it. The loops below start one every so many seconds, which
+        # plans, or does what is due, and ends. As soon as a package brings a
+        # queue to read, worker:run takes over; so it does with a scheduler or
+        # a media from before --until-idle, which would run nothing, or not end.
         every=$${WORKER_ON_DEMAND:-0}
         case "$$every" in *[!0-9]*) every=0 ;; esac
         processes=
         if [ "$$every" -gt 0 ] \
           && grep -q until-idle vendor/semitexa/scheduler/src/Application/Console/Command/SchedulerWorkCommand.php 2>/dev/null; then
           processes=$$(php vendor/bin/semitexa worker:processes) || processes=
-          if printf '%s\n' "$$processes" | grep -qvE '^[0-9]+ scheduler:(plan|work [^ ]+)$$'; then
+          known='scheduler:plan|scheduler:work [^ ]+'
+          if grep -q until-idle vendor/semitexa/media/src/Application/Console/Command/MediaWorkCommand.php 2>/dev/null; then
+            known="$$known|media:work"
+          fi
+          if printf '%s\n' "$$processes" | grep -qvE "^[0-9]+ ($$known)\$$"; then
             processes=
           else
-            processes=$$(printf '%s\n' "$$processes" | sed -e "s/^[0-9]*/$$every/" -e '/ scheduler:work /s/$$/ --until-idle/')
+            processes=$$(printf '%s\n' "$$processes" | sed -e "s/^[0-9]*/$$every/" -e '/ scheduler:work /s/$$/ --until-idle/' -e '/ media:work$$/s/$$/ --until-idle/')
           fi
         fi
         # worker:run is the worker: it takes docker stop's TERM itself and
@@ -100,8 +115,18 @@ services:
           pause=$$1; shift
           stopping=
           pid=
+          # The file a request leaves where it left work for this command.
+          case "$$*" in 'media:work --until-idle') mark=var/run/work/media-work ;; *) mark= ;; esac
+          # How many processes of this container the memory limit has ended:
+          # cgroup 2, then 1.
+          ended() { sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null; }
           trap 'stopping=1; [ -z "$$pid" ] || kill -TERM "$$pid" 2>/dev/null' TERM INT
           while [ -z "$$stopping" ]; do
+            before=$$(ended)
+            # Taken before the work: what comes while it is done leaves it anew.
+            # One that cannot be taken away would start it again and again.
+            heeded=$$mark
+            [ -z "$$mark" ] || rm -f "$$mark" 2>/dev/null || heeded=
             setsid php -d memory_limit=${PHP_MEMORY_LIMIT:-512M} vendor/bin/semitexa "$$@" &
             pid=$$!
             # A TERM between the start and the line above found no pid.
@@ -115,10 +140,18 @@ services:
             done
             pid=
             [ -z "$$stopping" ] || break
+            # 137 is a kill; the count that grew meanwhile says what for.
+            if [ "$$rc" = 137 ] && [ "$$(ended)" != "$$before" ]; then
+              echo "worker: a process of the worker was ended for its memory: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart" >&2
+            fi
             # A command that finished its work (scheduler:plan) is not news.
             [ "$$rc" = 0 ] || echo "worker: $$* exited ($$rc); again in $${pause}s" >&2
-            # In the background, so a TERM cuts the pause short.
-            sleep "$$pause" &
+            # In the background, so a TERM cuts the pause short; so does the mark.
+            if [ -n "$$heeded" ]; then
+              (n=0; while [ "$$n" -lt "$$pause" ] && [ ! -e "$$heeded" ]; do sleep 1; n=$$((n + 1)); done) &
+            else
+              sleep "$$pause" &
+            fi
             pid=$$!
             [ -z "$$stopping" ] || kill -TERM "$$pid" 2>/dev/null
             wait "$$pid"

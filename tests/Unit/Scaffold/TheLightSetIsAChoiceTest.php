@@ -53,7 +53,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
 
         self::assertFileDoesNotExist($this->tmp . '/app/.env.essential');
         preg_match_all('/^([A-Z_]+)=/m', (string) file_get_contents($this->tmp . '/app/.env'), $set);
-        self::assertSame(['SEMITEXA_APP_ID'], $set[1], 'nothing but the app id');
+        self::assertSame(['SEMITEXA_APP_ID', 'HTTP_IMAGE', 'CLI_MEMORY_LIMIT'], $set[1], 'the app id, and what a project from before this does not have');
         self::assertStringContainsString('Semitexa Ultimate: installation complete', $output);
     }
 
@@ -253,15 +253,16 @@ final class TheLightSetIsAChoiceTest extends TestCase
         foreach (['/var/www/html/var/shop.sqlite', '/var/www/./html/var/shop.sqlite', '/var/www//html/var/shop.sqlite', '/var/www/var/shop.sqlite', 'var/shop.sqlite'] as $file) {
             self::assertSame('/var/www/html/var/shop.sqlite', shell_exec('sh -c ' . escapeshellarg('PROJECT_ROOT=/var/www; ' . $function[0] . '; project_file_name ' . $file)), $file);
         }
+        self::assertSame('/var/www/other/shop.sqlite', shell_exec('sh -c ' . escapeshellarg('PROJECT_ROOT=/var/www; ' . $function[0] . '; project_file_name ../other/shop.sqlite')), 'beside the project in the container, and no file of this machine');
     }
 
     #[Test]
-    public function sh_is_a_shell_in_the_app_container(): void
+    public function sh_is_a_shell_beside_the_site(): void
     {
         $this->cloneOfALightProject();
         [, , $calls] = $this->launcher("sh -c 'composer require semitexa/media'");
 
-        self::assertStringContainsString('exec -T app sh -c composer require semitexa/media', $calls);
+        self::assertMatchesRegularExpression('/ -f docker-compose\.command\.yml -f docker-compose\.command-limits\.yml run --rm --no-deps --label semitexa\.command=\S+ -T app sh -c composer require semitexa\/media$/m', $calls);
     }
 
     #[Test]
@@ -282,7 +283,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
                 self::assertStringContainsString('image inspect shop-app', $calls);
                 self::assertStringNotContainsString(' run ', $calls);
             } else {
-                self::assertMatchesRegularExpression('/ run --rm --pull never --no-deps -T --user \S+ app sh -c true$/m', $calls);
+                self::assertMatchesRegularExpression('/ run --rm --pull never --no-deps -T --label \S+ --user \S+ app sh -c true$/m', $calls);
             }
         }
     }
@@ -385,7 +386,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
         file_put_contents($this->tmp . '/app/vendor/bin/semitexa', '');
         file_put_contents($this->tmp . '/app/vendor/bin/phpunit', '');
         mkdir($this->tmp . '/bin');
-        file_put_contents($this->tmp . '/bin/docker', "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> \"\$CALLS\"\ncase \" \$* \" in *' ps '*) echo running ;; *' exec '*) echo \"the command's answer\" ;; esac\n");
+        file_put_contents($this->tmp . '/bin/docker', "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> \"\$CALLS\"\ncase \" \$* \" in *' ps '*) echo running ;; *' exec '*|*' run '*) echo \"the command's answer\" ;; esac\n");
         chmod($this->tmp . '/bin/docker', 0o755);
     }
 

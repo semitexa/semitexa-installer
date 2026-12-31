@@ -261,7 +261,7 @@ final class ImagesBuiltElsewhereTest extends TestCase
         $allLoaded = $this->runShell('proxy_run_one_off_app orm:sync', build: 'off', loaded: ['proj-app', 'mysql:8.4'], noDeps: false);
         self::assertSame(0, $allLoaded['status'], $allLoaded['stderr']);
         self::assertStringContainsString('config --images app', $allLoaded['compose']);
-        self::assertStringContainsString('fake run --rm -T --pull never --user', $allLoaded['compose']);
+        self::assertMatchesRegularExpression('/^fake run --rm -T --pull never --label \S+ --user \d+:\d+ app php /m', $allLoaded['compose']);
 
         $on = $this->runShell('proxy_run_one_off_app routes:list', build: 'on', loaded: []);
         self::assertSame(0, $on['status'], $on['stderr']);
@@ -285,7 +285,7 @@ final class ImagesBuiltElsewhereTest extends TestCase
         $functions = '';
         file_put_contents($this->tmp . '/fakecompose', "#!/bin/sh\necho \"fake \$*\" >> " . escapeshellarg($log) . "\n");
         chmod($this->tmp . '/fakecompose', 0755);
-        foreach (['images_built_here', 'compose_up_loaded', 'service_image', 'service_image_from_config', 'app_image_build_notice', 'proxy_run_one_off_app', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'server_restart_build_or_warn'] as $function) {
+        foreach (['images_built_here', 'compose_up_loaded', 'service_image', 'service_image_from_config', 'app_image_build_notice', 'proxy_run_one_off_app', 'service_own_image_not_loaded', 'images_not_loaded', 'prebuilt_images_ready', 'site_has_its_own_image', 'site_image_is_its_own', 'command_image_build', 'server_restart_build_or_warn'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must exist in bin/semitexa");
             $functions .= ($m[0] ?? '') . "\n";
         }

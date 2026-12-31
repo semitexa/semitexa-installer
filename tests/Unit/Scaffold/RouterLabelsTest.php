@@ -154,7 +154,7 @@ final class RouterLabelsTest extends TestCase
     {
         $script = (string) file_get_contents($this->root . '/bin/semitexa');
         $functions = '';
-        foreach (['compose_args', 'compose_all_args', 'docker_is_rootless', 'env_export_compose_context', 'router_collect_project_domains', 'router_validate_domain', 'registry_entry_load', 'router_label_parity', 'router_net_membership'] as $function) {
+        foreach (['compose_args', 'site_has_its_own_image', 'site_image_is_its_own', 'compose_all_args', 'docker_is_rootless', 'command_limits_export', 'env_export_compose_context', 'router_collect_project_domains', 'router_validate_domain', 'registry_entry_load', 'router_label_parity', 'router_net_membership'] as $function) {
             self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $script, $m), "{$function} must still exist in bin/semitexa");
             $functions .= $m[0] . "\n";
         }

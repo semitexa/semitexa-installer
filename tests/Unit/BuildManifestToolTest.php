@@ -41,8 +41,8 @@ final class BuildManifestToolTest extends TestCase
 
         [$status, $output] = $this->run_('--check');
         self::assertSame(0, $status, $output);
-        // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa), then by the nine files of the edge (docker-compose.edge.yml, docker/edge), then by the edge's shadow catch-all (shadow/off.caddy, shadow/on.caddy, origin/.gitignore)
-        self::assertStringContainsString('is current (44 files)', $output);
+        // verify:accept-test-change the scaffold grew by the six agent docs (step 7b of one source for bin/semitexa), then by the nine files of the edge (docker-compose.edge.yml, docker/edge), then by the edge's shadow catch-all (shadow/off.caddy, shadow/on.caddy, origin/.gitignore), then by the site's own image and a command's own container (docker-compose.http.yml, docker-compose.command.yml, docker-compose.command-limits.yml)
+        self::assertStringContainsString('is current (47 files)', $output);
 
         [$status, $output] = $this->run_();
         self::assertSame(0, $status, $output);
@@ -171,8 +171,8 @@ final class BuildManifestToolTest extends TestCase
         self::assertSame(0, $status, $output);
 
         $written = $this->manifest();
-        // verify:accept-test-change one fewer than the scaffold's 44 (docker-compose.router-net.yml added one, tk-router-shared-network)
-        self::assertCount(43, $written['files']);
+        // verify:accept-test-change one fewer than the scaffold's 47 (docker-compose.router-net.yml added one, tk-router-shared-network; docker-compose.http.yml, docker-compose.command.yml and docker-compose.command-limits.yml three, tk-two-images-and-limits)
+        self::assertCount(46, $written['files']);
         $retiredMatch = null;
         foreach ($written['retired'] ?? [] as $entry) {
             if (($entry['path'] ?? null) === 'docker-compose.nats.yml') {

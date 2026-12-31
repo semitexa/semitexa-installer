@@ -50,7 +50,7 @@ final class E2eSeedingSaysWhatItIsTest extends TestCase
         file_put_contents($this->tmp . '/seed.sh', 'PROJECT_ROOT=' . escapeshellarg($this->tmp) . "\n"
             . 'info() { printf "INFO %s\n" "$*"; }; error() { printf "ERROR %s\n" "$*" >&2; }' . "\n"
             . 'env_export_compose_context() { :; }; e2e_app_args() { printf "%s" "-e DB_DATABASE=semitexa_e2e"; }' . "\n"
-            . self::function('e2e_database_seed') . "\n");
+            . self::function('command_limits_file') . "\n" . self::function('command_files') . "\n" . self::function('e2e_database_seed') . "\n");
     }
 
     protected function tearDown(): void

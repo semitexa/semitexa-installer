@@ -1,0 +1,31 @@
+# A command while the site runs: a container of its own, so what the command
+# takes of memory and of the processor is not the site's (CLI_MEMORY_LIMIT and
+# CLI_CPUS in .env), and a command that takes too much ends alone.
+#
+# It is in the site's network and among its processes: localhost is the site,
+# mysql and redis answer to their names, and server:reload finds the server.
+# bin/semitexa adds this file to its `compose run`; nothing else loads it.
+#
+# What a container cannot have beside another's network is taken off here: the
+# site's container has it already. So are the labels: a proxy that reads them
+# would take the command for the site.
+services:
+  app:
+    network_mode: "container:${SEMITEXA_APP_CONTAINER:?bin/semitexa names the container}"
+    pid: "container:${SEMITEXA_APP_CONTAINER}"
+    init: false
+    networks: !reset null
+    ports: !reset []
+    expose: !reset []
+    links: !reset []
+    external_links: !reset []
+    labels: !reset {}
+    hostname: !reset null
+    domainname: !reset null
+    mac_address: !reset null
+    extra_hosts: !reset []
+    dns: !reset []
+    dns_search: !reset []
+    dns_opt: !reset []
+    sysctls: !reset {}
+    healthcheck: !reset null
