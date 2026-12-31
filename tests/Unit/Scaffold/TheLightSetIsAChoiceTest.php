@@ -160,6 +160,25 @@ final class TheLightSetIsAChoiceTest extends TestCase
         self::assertFileDoesNotExist($this->tmp . '/app/.env');
     }
 
+    /** GNU's mv -n fails where the file appeared meanwhile, busybox's does not: neither is a failure here. */
+    #[Test]
+    public function an_env_another_command_made_meanwhile_is_taken(): void
+    {
+        foreach ([1, 0] as $exitOfMv) {
+            $this->cloneOfALightProject();
+            file_put_contents($this->tmp . '/bin/mv', "#!/bin/sh\nprintf 'DB_DRIVER=sqlite\\nTHEIRS=1\\n' > .env\nexit {$exitOfMv}\n");
+            chmod($this->tmp . '/bin/mv', 0o755);
+            [$exit, $output, $calls] = $this->launcher('orm:sync');
+
+            self::assertSame(0, $exit, $output);
+            self::assertStringContainsString('orm:sync', $calls);
+            self::assertStringContainsString("the command's answer", $output);
+            self::assertStringNotContainsString('.env.essential', $output, 'nothing was made here, and nothing went wrong');
+            self::assertSame("DB_DRIVER=sqlite\nTHEIRS=1\n", file_get_contents($this->tmp . '/app/.env'));
+            self::assertSame(['.env', '.env.default', '.env.essential'], array_map('basename', glob($this->tmp . '/app/.env*') ?: []));
+        }
+    }
+
     #[Test]
     public function an_env_that_is_here_is_never_written_over(): void
     {
@@ -195,12 +214,16 @@ final class TheLightSetIsAChoiceTest extends TestCase
         );
 
         $this->cloneOfALightProject();
-        file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\nDB_TEST_SQLITE_PATH=./var/database/shop.sqlite\n");
-        [$exit, $output, $calls] = $this->launcher('test:run --filter X');
+        foreach (['./var/database/shop.sqlite', 'var//database/shop.sqlite', '/var/www/html/var/database/shop.sqlite', 'var/run/../database/./shop.sqlite'] as $same) {
+            @unlink($this->tmp . '/calls');
+            file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\nDB_TEST_SQLITE_PATH={$same}\n");
+            // What the caller exports does not reach the containers past .env, so it must not reach the check.
+            [$exit, $output, $calls] = $this->launcher('test:run --filter X', '2>&1', 'DB_TEST_SQLITE_PATH=var/database/other.sqlite');
 
-        self::assertSame(1, $exit, $output);
-        self::assertStringContainsString('DB_TEST_SQLITE_PATH and DB_SQLITE_PATH are both', $output);
-        self::assertStringNotContainsString('phpunit', $calls, 'refused before the first write');
+            self::assertSame(1, $exit, $output);
+            self::assertStringContainsString('are the same file', $output, $same);
+            self::assertStringNotContainsString('phpunit', $calls, 'refused before the first write');
+        }
 
         file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\n");
         [, , $calls] = $this->launcher('test:run --filter X');
@@ -214,6 +237,29 @@ final class TheLightSetIsAChoiceTest extends TestCase
         [, , $calls] = $this->launcher("sh -c 'composer require semitexa/media'");
 
         self::assertStringContainsString('exec -T app sh -c composer require semitexa/media', $calls);
+    }
+
+    #[Test]
+    public function sh_in_a_container_of_its_own_neither_builds_nor_pulls_where_that_is_off(): void
+    {
+        $this->cloneOfALightProject();
+        $this->launcher('orm:status');
+        file_put_contents($this->tmp . '/app/.env', "SEMITEXA_IMAGE_BUILD=off\n", FILE_APPEND);
+        // The app is down, and `docker image inspect` knows the image or does not.
+        foreach ([1, 0] as $exitOfInspect) {
+            @unlink($this->tmp . '/calls');
+            file_put_contents($this->tmp . '/bin/docker', "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> \"\$CALLS\"\ncase \" \$* \" in *' image inspect '*) exit {$exitOfInspect} ;; *' config'*) printf 'name: shop\\nservices:\\n  app:\\n    image: shop-app\\n' ;; esac\n");
+            [$exit, $output, $calls] = $this->launcher('sh -c true');
+
+            self::assertSame($exitOfInspect, $exit, $output);
+            if ($exitOfInspect === 1) {
+                self::assertStringContainsString('SEMITEXA_IMAGE_BUILD=off', $output);
+                self::assertStringContainsString('image inspect shop-app', $calls);
+                self::assertStringNotContainsString(' run ', $calls);
+            } else {
+                self::assertMatchesRegularExpression('/ run --rm --pull never --no-deps -T --user \S+ app sh -c true$/m', $calls);
+            }
+        }
     }
 
     /** A project on SQLite keeps its data in the project's directory: `git add .` must not take it (review, essential#1). */
@@ -319,14 +365,15 @@ final class TheLightSetIsAChoiceTest extends TestCase
     }
 
     /** @return array{int, string, string} the exit code, what was printed, what docker was asked */
-    private function launcher(string $command, string $streams = '2>&1'): array
+    private function launcher(string $command, string $streams = '2>&1', string $exported = ''): array
     {
         exec(sprintf(
-            'cd %s && env -i HOME=%s CALLS=%s PATH=%s:/usr/bin:/bin timeout 60 sh bin/semitexa %s </dev/null %s',
+            'cd %s && env -i HOME=%s CALLS=%s PATH=%s:/usr/bin:/bin %s timeout 60 sh bin/semitexa %s </dev/null %s',
             escapeshellarg($this->tmp . '/app'),
             escapeshellarg($this->tmp),
             escapeshellarg($this->tmp . '/calls'),
             escapeshellarg($this->tmp . '/bin'),
+            $exported,
             $command,
             $streams,
         ), $output, $exit);

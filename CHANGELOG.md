@@ -15,7 +15,7 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 - `bin/semitexa sh` opens a shell in the app container, as your user: for `composer` and the tools in `vendor/bin`. `bin/semitexa sh -c '<command>'` runs one command there. The installer had named this command for a long time, and it was not there.
 
 ### Fixed
-- On SQLite `bin/semitexa test:run` ran the tests on the site's own database file. They get one of their own now, `var/database/semitexa_test.sqlite`; `DB_TEST_SQLITE_PATH` moves it, and naming the site's file there is refused. **Check** a site on SQLite whose tests write rows: what they left is still in its database.
+- On SQLite `bin/semitexa test:run` ran PHPUnit on the site's own database file. It gets one of its own now, `var/database/semitexa_test.sqlite`; `DB_TEST_SQLITE_PATH` moves it, and naming the site's file there is refused. E2E specs still run against the running app and its data, and the run says so. **Check** a site on SQLite whose tests write rows: what they left is still in its database.
 - The project's `.gitignore` names `var/database/` and `var/ledger/`. A site on SQLite keeps its data there, and `git add .` put the file into the commit. **Check** a project that already runs on SQLite: `git ls-files var/database var/ledger` should list nothing. If it does, `git rm --cached` takes the file out of the next commit, not out of the history.
 
 ## 2026.12.31.0130 — 2026-12-31

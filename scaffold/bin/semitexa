@@ -1723,14 +1723,18 @@ light_env_from_the_project() {
         return 0
     fi
     _env_new="$_env_file.new.$$"
-    if ! cp "$PROJECT_ROOT/.env.essential" "$_env_new" || ! mv -n "$_env_new" "$_env_file"; then
-        rm -f "$_env_new"
-        error "Could not make .env from .env.essential, and without it this project would start on MySQL. Put it right, then run this again."
-        return 1
+    if cp "$PROJECT_ROOT/.env.essential" "$_env_new" && { mv -n "$_env_new" "$_env_file" 2>/dev/null || true; } && [ ! -e "$_env_new" ]; then
+        info "Made .env from .env.essential: this project runs on SQLite and Redis." >&2
+        return 0
     fi
-    # Still there where another command was first: its .env stays.
+    # The copy still beside it tells that mv did not take it; its exit code does
+    # not: where another command was first, GNU's fails and busybox's does not.
     rm -f "$_env_new"
-    info "Made .env from .env.essential: this project runs on SQLite and Redis." >&2
+    if [ -e "$_env_file" ] || [ -L "$_env_file" ]; then
+        return 0
+    fi
+    error "Could not make .env from .env.essential, and without it this project would start on MySQL. Put it right, then run this again."
+    return 1
 }
 
 # High-level reconcile for $PROJECT_ROOT: ensure SEMITEXA_APP_ID + SWOOLE_PORT
@@ -4598,9 +4602,20 @@ cmd_shell() {
         # shellcheck disable=SC2086 # empty, it must be no argument
         run_compose exec $_tty app sh "$@"
     else
+        # As proxy_run_one_off_app: with SEMITEXA_IMAGE_BUILD=off `run` would
+        # build or pull the app's image on a host set up never to.
+        _no_pull=''
+        if ! images_built_here; then
+            _no_pull='--pull never'
+            _sh_missing="$(service_own_image_not_loaded app)" || _sh_missing='compose could not name it'
+            if [ -n "$_sh_missing" ]; then
+                error "SEMITEXA_IMAGE_BUILD=off and the app's image is not on this host: $_sh_missing. Load it here first: docker save <image> | ssh <host> docker load"
+                exit 1
+            fi
+        fi
         info "The app is not running: a shell in a container of its own." >&2
         # shellcheck disable=SC2086
-        run_compose run --rm --no-deps $_tty --user "$(id -u):$(id -g)" app sh "$@"
+        run_compose run --rm $_no_pull --no-deps $_tty --user "$(id -u):$(id -g)" app sh "$@"
     fi
 }
 
@@ -4839,6 +4854,14 @@ phpunit_option_takes_value() {
             return 0 ;;
     esac
     return 1
+}
+
+# A file of the project by one name, however its path is written: from the
+# container's root or this machine's, with //, ./ or ../ in it.
+project_file_name() {
+    _pfn="$(printf '%s' "$1" | sed -e 's#//*#/#g' -e ':again' -e 's#^\./##' -e 's#/\./#/#' -e 's#[^/][^/]*/\.\./##' -e 't again')"
+    _pfn="${_pfn#/var/www/html/}"
+    printf '%s' "${_pfn#"$PROJECT_ROOT"/}"
 }
 
 cmd_test_run() {
@@ -5251,12 +5274,13 @@ ${_url_clean}/tests"
         error "Set DB_TEST_DATABASE to a separate name (the default is semitexa_test)."
         exit 1
     fi
-    # On SQLite the database is a file, and the phpunit service gets one of its own.
-    if [ "${DB_DRIVER:-$(env_val DB_DRIVER mysql)}" = sqlite ]; then
-        _live_db="${DB_SQLITE_PATH:-$(env_val DB_SQLITE_PATH var/database/semitexa.sqlite)}"
-        _test_db="${DB_TEST_SQLITE_PATH:-$(env_val DB_TEST_SQLITE_PATH var/database/semitexa_test.sqlite)}"
-        if [ "${_test_db#./}" = "${_live_db#./}" ]; then
-            error "DB_TEST_SQLITE_PATH and DB_SQLITE_PATH are both '$_live_db'."
+    # On SQLite the database is a file, and the phpunit service gets one of its
+    # own. Both as the containers get them: .env wins over the caller there.
+    if [ "$(e2e_compose_val DB_DRIVER mysql)" = sqlite ]; then
+        _live_file="$(e2e_compose_val DB_SQLITE_PATH var/database/semitexa.sqlite)"
+        _test_file="$(e2e_compose_val DB_TEST_SQLITE_PATH var/database/semitexa_test.sqlite)"
+        if [ "$(project_file_name "$_test_file")" = "$(project_file_name "$_live_file")" ]; then
+            error "DB_TEST_SQLITE_PATH ('$_test_file') and DB_SQLITE_PATH ('$_live_file') are the same file."
             error "Tests write into the database they run on. Name another file (the default is var/database/semitexa_test.sqlite)."
             exit 1
         fi
