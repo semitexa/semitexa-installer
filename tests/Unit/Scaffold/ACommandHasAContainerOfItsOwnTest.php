@@ -41,8 +41,8 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
                 *' --entrypoint true '*)
                     [ -z "$ONLY_ONCE" ] || [ ! -e "$CALLS.probe" ] || NOT_TAKEN=
                     env > "$CALLS.probe"
-                    case "$HTTP_MEMORY_LIMIT$HTTP_CPUS$WORKER_MEMORY_LIMIT$WORKER_CPUS$ANYWAY" in *[1-9]*) ;; *) NOT_TAKEN= ;; esac
-                    [ -z "$NOT_TAKEN" ] || { echo "$NOT_TAKEN" >&2; exit 1; }
+                    case "$HTTP_MEMORY_LIMIT$HTTP_CPUS$WORKER_MEMORY_LIMIT$WORKER_CPUS" in *[1-9]*) ;; *) NOT_TAKEN=$ANYWAY ;; esac
+                    [ -z "$NOT_TAKEN" ] || { printf 'Container shop-run-%s Creating\ncontainer 0123456789ab%s: %s\n' $$ $$ "$NOT_TAKEN" >&2; exit 1; }
                     exit 0 ;;
                 *' image inspect '*) [ -z "$NO_IMAGE" ] || exit 1; case " $* " in *" ${MISSING:-none} "*) exit 1 ;; esac ;;
                 *' events '*) printf '%s' "$OOM" ;;
@@ -250,6 +250,13 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         self::assertStringContainsString('CLI_MEMORY_LIMIT=300m in .env', $said);
         self::assertStringContainsString('The site has a container of its own and was not touched', $said);
 
+        // A shell, where the site runs and where it does not.
+        foreach (['running', 'exited'] as $state) {
+            [$exit, , $said] = $this->launcher('sh -c true', "CLI_MEMORY_LIMIT=300m\n", ['COMMAND_EXIT' => '137', 'OOM' => "oom\n", 'STATE' => $state]);
+            self::assertSame(137, $exit, $state);
+            self::assertStringContainsString('CLI_MEMORY_LIMIT=300m in .env', $said, $state);
+        }
+
         [, , $said] = $this->launcher('media:work', '', ['COMMAND_EXIT' => '137', 'OOM' => "oom\n"]);
         self::assertStringContainsString("by the limit this project's compose files give app", $said);
         self::assertStringContainsString('Set CLI_MEMORY_LIMIT in .env: commands have that one instead.', $said);
@@ -367,9 +374,15 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
             self::assertMatchesRegularExpression('/ build( .*)?\n(.*\n)*.*--entrypoint true/', $calls, 'with the image it will have');
         }
 
+        // Two things are wrong, and Docker names them one at a time.
+        [$exit, , $said, $calls] = $this->launcher('server:restart', "WORKER_CPUS=64\n", ['NOT_TAKEN' => $refusal, 'ANYWAY' => 'Address already in use']);
+        self::assertSame(1, $exit);
+        self::assertStringContainsString($refusal, $said);
+        self::assertStringNotContainsString(' down ', $calls);
+
         // Refused without the limits too: the running worker has the address, the
         // site is just starting over. And refused once: it had been.
-        foreach ([['ANYWAY' => '1'], ['ONLY_ONCE' => '1']] as $case) {
+        foreach ([['ANYWAY' => 'Address already in use'], ['ONLY_ONCE' => '1']] as $case) {
             [, , , $calls] = $this->launcher('server:restart', "HTTP_CPUS=64\nWORKER_CPUS=64\n", ['NOT_TAKEN' => 'Address already in use'] + $case);
             self::assertMatchesRegularExpression('/--entrypoint true worker\n(.*\n)*.* down /', $calls, 'both asked, then stopped');
         }

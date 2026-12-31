@@ -664,9 +664,10 @@ up_reads_the_files() {
 # more processors than there are, no limit under a reservation), and a list of
 # them here would never be whole. A site that does not run has nothing to lose.
 #
-# Only what is taken without the limits is refused for them. The rest (an address
-# the running worker has, a site that starts over just then) stopped no restart
-# before, and does not now.
+# Only what Docker says of the limits is refused: it takes the service without
+# them, or has something else against it then. The rest (an address the running
+# worker has, a site that starts over just then) stopped no restart before, and
+# does not now.
 docker_takes_the_limits() {
     is_app_running && [ -n "$APP_CONTAINER" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 0
     # `run` starts a service whose profile is off, and builds its image.
@@ -676,13 +677,21 @@ docker_takes_the_limits() {
         set -- $_dtl_of
         case "$(env_val "$1_MEMORY_LIMIT" "")$(env_val "$1_CPUS" "")" in ''|0|00) continue ;; esac
         case "$_dtl_services" in *" $2 "*) ;; *) continue ;; esac
-        docker_takes_the_service "$2" >/dev/null && continue
-        docker_takes_the_service "$2" without_limits >/dev/null || continue
+        _dtl_first="$(docker_takes_the_service "$2")" && continue
+        _dtl_first="$(dockers_reason "$_dtl_first")"
+        _dtl_without="$(docker_takes_the_service "$2" without_limits)" \
+            || [ "$(dockers_reason "$_dtl_without")" != "$_dtl_first" ] || continue
         _dtl_said="$(docker_takes_the_service "$2")" && continue
+        [ "$(dockers_reason "$_dtl_said")" = "$_dtl_first" ] || continue
         error "Nothing was stopped: Docker does not take the $2 with its limits ($1_MEMORY_LIMIT and $1_CPUS in .env, and what docker-compose.override.yml gives it)."
         printf '%s\n' "$_dtl_said" >&2
         return 1
     done
+}
+
+# The last line, without the ids: each container that was tried has its own.
+dockers_reason() {
+    printf '%s\n' "$1" | sed -n '$p' | sed -E 's/[0-9a-f]{12,}//g'
 }
 
 docker_takes_the_service() {
@@ -4982,8 +4991,13 @@ cmd_shell() {
             command_image_or_refuse || exit 1
         fi
         info "The app is not running: a shell in a container of its own." >&2
+        _csh_label="semitexa.command=$(date +%s)-$$"
+        _csh_since="$(date +%s)"
+        _csh_rc=0
         # shellcheck disable=SC2086
-        run_compose_for_a_command run --rm $_no_pull --no-deps $_tty --user "$(id -u):$(id -g)" app sh "$@"
+        run_compose_for_a_command run --rm $_no_pull --no-deps $_tty --label "$_csh_label" --user "$(id -u):$(id -g)" app sh "$@" || _csh_rc=$?
+        [ "$_csh_rc" -eq 0 ] || say_command_over_its_limit "$_csh_label" "$_csh_since"
+        return "$_csh_rc"
     fi
 }
 

@@ -283,7 +283,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
                 self::assertStringContainsString('image inspect shop-app', $calls);
                 self::assertStringNotContainsString(' run ', $calls);
             } else {
-                self::assertMatchesRegularExpression('/ run --rm --pull never --no-deps -T --user \S+ app sh -c true$/m', $calls);
+                self::assertMatchesRegularExpression('/ run --rm --pull never --no-deps -T --label \S+ --user \S+ app sh -c true$/m', $calls);
             }
         }
     }
