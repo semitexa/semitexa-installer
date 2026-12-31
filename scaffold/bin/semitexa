@@ -176,6 +176,10 @@ docker_is_rootless() {
 command_limits_export() {
     SEMITEXA_CLI_MEMORY="${CLI_MEMORY_LIMIT:-0}"
     SEMITEXA_CLI_CPUS="${CLI_CPUS:-0}"
+    _cle_unread=''
+    case "$SEMITEXA_CLI_CPUS" in
+        *[!0-9.]*) _cle_unread=" CLI_CPUS=$SEMITEXA_CLI_CPUS (0.5, 2)"; SEMITEXA_CLI_CPUS=0 ;;
+    esac
     case "$SEMITEXA_CLI_MEMORY" in
         *%)
             _cle_share="${SEMITEXA_CLI_MEMORY%\%}"
@@ -190,19 +194,20 @@ command_limits_export() {
                     ;;
             esac
             case "$_cle_share" in
-                ''|*[!0-9]*|0*|????*)
-                    [ -z "${FOR_A_COMMAND:-}" ] || warn "CLI_MEMORY_LIMIT=$CLI_MEMORY_LIMIT is no share of the memory (1% to 100%): commands run without a limit."
-                    ;;
+                ''|*[!0-9]*|0*|????*) _cle_unread="$_cle_unread CLI_MEMORY_LIMIT=$CLI_MEMORY_LIMIT (1% to 100%)" ;;
                 *)
                     [ "$_cle_share" -le 100 ] || _cle_share=100
                     SEMITEXA_CLI_MEMORY=$((_cle_total / 100 * _cle_share))
                     ;;
             esac
             ;;
+        [0-9]*) ;;
+        *) _cle_unread="$_cle_unread CLI_MEMORY_LIMIT=$SEMITEXA_CLI_MEMORY (512m, 2g, 75%)"; SEMITEXA_CLI_MEMORY=0 ;;
     esac
     export SEMITEXA_CLI_MEMORY SEMITEXA_CLI_CPUS
     unset SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
     [ -n "${FOR_A_COMMAND:-}" ] || return 0
+    [ -z "$_cle_unread" ] || warn "Not a limit, so commands run without it:$_cle_unread. Correct it in .env."
     # A command starts from the site's service. The site's limits are not its
     # own, and it stands behind the site where the machine is short.
     container_limits_aside
@@ -212,7 +217,8 @@ command_limits_export() {
 }
 
 # For what starts neither the site nor the worker: a limit of theirs that
-# Compose cannot read would stop it all the same. In a subshell only.
+# Compose cannot read would stop it all the same. In a subshell only, and never
+# for an `up`: it would make the site anew without its limits.
 container_limits_aside() {
     HTTP_MEMORY_LIMIT=0 HTTP_CPUS=0 WORKER_MEMORY_LIMIT=0 WORKER_CPUS=0
     export HTTP_MEMORY_LIMIT HTTP_CPUS WORKER_MEMORY_LIMIT WORKER_CPUS
@@ -498,8 +504,8 @@ compose_args() {
 # HTTP_IMAGE=http: the site runs in the image without the tools. Not where the
 # Dockerfile is the project's own and has no such stage, not where its override
 # chose another stage, and not without the file that gives commands a container
-# of their own: they need the tools. Asked once per process where the main shell
-# asks first (is_app_running, server:start, server:restart).
+# of their own: they need the tools. Asked once where the main shell asks first,
+# before a list of files is made in a subshell (is_app_running, server:start).
 site_has_its_own_image() {
     [ -n "${SITE_IMAGE_IS_OWN:-}" ] || {
         SITE_IMAGE_IS_OWN=no
@@ -612,40 +618,68 @@ run_compose() {
     )
 }
 
-# Compose with every file `down` has to know, and with the settings of .env as
-# `up` had them.
+# Compose with every file `down` has to know. Without the limits of .env: what
+# stops containers needs none, and two that exclude each other would keep it
+# from stopping anything.
 compose_with_all_files() {
     _overlays="$(compose_all_args)"
     (
         env_export_compose_context
+        container_limits_aside
         # shellcheck disable=SC2086
         $_compose $_overlays "$@"
     )
 }
 
-# Before anything is stopped: `down` that cannot read the files fails after the
-# router has let the site go, and an `up` that is refused leaves no site at all.
-# HTTP_MEMORY_LIMIT=75%, say, or a limit in .env and another one in the
-# project's override. $1 is "up" where one follows.
-compose_reads_the_project() {
-    _crp_limits="Limits in .env (HTTP_MEMORY_LIMIT, HTTP_CPUS, and WORKER_ for the worker) and limits in docker-compose.override.yml exclude each other: keep one of the two."
-    if ! _crp_said="$(compose_with_all_files config 2>&1)"; then
-        error "Nothing was stopped: Docker Compose cannot read this project's files with .env as it is now."
-        printf '%s\n' "$_crp_said" >&2
-        case "$_crp_said" in *'distinct values'*) info "$_crp_limits" >&2 ;; esac
-        return 1
-    fi
-    [ "${1:-}" = up ] || return 0
-    # Compose takes this one, and Docker refuses it: the override's mem_limit is
-    # above the memswap_limit that .env gives.
-    _crp_service="$(printf '%s\n' "$_crp_said" | awk '
-        /^  [^ ]/ { service = $1; sub(/:$/, "", service); memory = 0 }
-        /^    mem_limit: / { gsub(/"/, "", $2); memory = $2 + 0 }
-        /^    memswap_limit: / { gsub(/"/, "", $2); if ($2 + 0 > 0 && memory > $2 + 0) { print service; exit } }
-    ')"
-    [ -n "$_crp_service" ] || return 0
-    error "Nothing was stopped: $_crp_service has two limits of its memory. $_crp_limits"
+# Before the router lets the site go: `down` that cannot read the files left it
+# running where nobody could reach it.
+down_reads_the_files() {
+    _drf_said="$(compose_with_all_files ps -q 2>&1 >/dev/null)" && return 0
+    error "Nothing was stopped: Docker Compose cannot read this project's files."
+    printf '%s\n' "$_drf_said" >&2
     return 1
+}
+
+# The same for the `up` of a restart, which would find it out with nothing left.
+up_reads_the_files() {
+    _urf_said="$(run_compose config --quiet 2>&1)" && return 0
+    error "Nothing was stopped: Docker Compose cannot read this project's files with .env as it is now."
+    printf '%s\n' "$_urf_said" >&2
+    case "$_urf_said" in
+        *'distinct values'*) info "HTTP_MEMORY_LIMIT and HTTP_CPUS (WORKER_ for the worker) in .env and limits in docker-compose.override.yml exclude each other: keep one of the two." >&2 ;;
+    esac
+    return 1
+}
+
+# And would Docker take the limits of .env? It is asked for a container of each
+# service that has some, with nothing to do in it. The rules are Docker's own (no
+# more processors than there are, no limit under a reservation), and a list of
+# them here would never be whole. A site that does not run has nothing to lose.
+docker_takes_the_limits() {
+    is_app_running && [ -n "$APP_CONTAINER" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 0
+    _dtl_files="$(compose_args)"
+    _dtl_pull=''
+    images_built_here || _dtl_pull='--pull never'
+    for _dtl_of in 'HTTP app docker-compose.yml' 'WORKER worker docker-compose.worker.yml'; do
+        # shellcheck disable=SC2086 # three words
+        set -- $_dtl_of
+        case "$(env_val "$1_MEMORY_LIMIT" "")$(env_val "$1_CPUS" "")" in ''|0|00) continue ;; esac
+        case " ${_dtl_files:=-f docker-compose.yml} " in *" $3 "*) ;; *) continue ;; esac
+        _dtl_said="$(
+            exec 2>&1 < /dev/null
+            env_export_compose_context
+            # Beside the site, as a command is: it has the addresses.
+            [ "$2" != app ] || _dtl_files="$_dtl_files -f docker-compose.command.yml"
+            export SEMITEXA_APP_CONTAINER="$APP_CONTAINER"
+            # shellcheck disable=SC2086
+            $_compose $_dtl_files run --rm --no-deps -T $_dtl_pull --entrypoint true "$2"
+        )" && continue
+        # A site that fails and starts over again may have gone meanwhile.
+        is_app_running || return 0
+        error "Nothing was stopped: Docker does not take the $2 with its limits ($1_MEMORY_LIMIT and $1_CPUS in .env, and what docker-compose.override.yml gives it)."
+        printf '%s\n' "$_dtl_said" >&2
+        return 1
+    done
 }
 
 # run_compose for what runs a command from the app service: the full image, and
@@ -711,14 +745,23 @@ say_command_over_its_limit() {
     case "$_sco_now" in *[!0-9.]*|*.) _sco_now="$(( $(date +%s) + 1 ))" ;; esac
     [ -n "$(docker events --since "$2" --until "$_sco_now" --filter event=oom --filter "label=$1" --format '{{.Action}}' 2>/dev/null)" ] || return 0
     _sco_limit="$(env_val CLI_MEMORY_LIMIT "")"
-    error "The command took more memory than it may, and was ended: CLI_MEMORY_LIMIT${_sco_limit:+=$_sco_limit} in .env."
-    info "Raise it there and run the command again. The site has a container of its own and was not touched." >&2
+    case "$_sco_limit" in
+        ''|0)
+            error "The command took more memory than it may, and was ended: by the limit this project's compose files give app (docker-compose.override.yml)."
+            info "Set CLI_MEMORY_LIMIT in .env: commands have that one instead. The site has a container of its own and was not touched." >&2
+            ;;
+        *)
+            error "The command took more memory than it may, and was ended: CLI_MEMORY_LIMIT=$_sco_limit in .env."
+            info "Raise it there and run the command again. The site has a container of its own and was not touched." >&2
+            ;;
+    esac
 }
 
 is_app_running() {
     COMPOSE_BIN_FOUND="$(compose_bin)" || exit 1
     docker_is_rootless || true
     _compose="$COMPOSE_BIN_FOUND"
+    site_has_its_own_image || true
     _overlays="$(compose_args)"
     _status="$(
         env_export_compose_context
@@ -4391,7 +4434,7 @@ cmd_server_stop() {
     fi
 
     _compose="$(compose_bin)"
-    compose_reads_the_project || exit 1
+    down_reads_the_files || exit 1
     stack_warn_live_agents stop
     stack_event stop
     info "Stopping containers..."
@@ -4638,7 +4681,8 @@ cmd_server_restart() {
 
     _compose="$(compose_bin)"
     site_has_its_own_image || true
-    compose_reads_the_project up || exit 1
+    # One service made anew keeps its container until the new one is taken.
+    [ -n "$_service" ] || { up_reads_the_files && down_reads_the_files; } || exit 1
     site_limits_unread
     stack_warn_live_agents restart "$_service"
     stack_event restart "$_service"
@@ -4666,6 +4710,7 @@ cmd_server_restart() {
             exit 1
         fi
         server_restart_build_or_warn || exit 1
+        docker_takes_the_limits || exit 1
         router_detach_project
         compose_with_all_files down --remove-orphans
         compose_up_loaded -d --no-build

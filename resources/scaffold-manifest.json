@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-31T12:57:12+00:00",
+    "generated_at": "2026-12-31T13:45:39+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -19,8 +19,9 @@
         },
         {
             "path": ".env.default",
-            "current_sha256": "7b4623d186461997319c5053556e0e6c76c06e4c5ebd093630ab729e6c0c73f6",
+            "current_sha256": "0b01c6208087f27c3afe8d5b6acba4c7e1c8f7a229ef9bccf474dc73f8ef41c2",
             "previous_sha256": [
+                "7b4623d186461997319c5053556e0e6c76c06e4c5ebd093630ab729e6c0c73f6",
                 "183d1d141f7ea8a1d2619c2a4ebd9eb78a0a6d37e7dc3da5feb14363fdd4b46a",
                 "d42c2208278e7831ec007a588196233fda9e7c9cc346cae1dd3779ae97935e24",
                 "952e9346c391f76ee70a0c34c3f4a4231ab638c92aa7651aa2c7be5df69276c4",
@@ -191,8 +192,9 @@
         },
         {
             "path": "AGENTS_DOCTRINE.md",
-            "current_sha256": "ecadd965cb02d376c59bc2f0ecdfaa6df8e360e26887c28ee0c01961ef73d7a8",
+            "current_sha256": "914964b432ef35f3029b6b3ba2f9381a74991d183728a9a988e0d0234e80567f",
             "previous_sha256": [
+                "ecadd965cb02d376c59bc2f0ecdfaa6df8e360e26887c28ee0c01961ef73d7a8",
                 "da075a618229e73a579b74cac528dc899700841478bc9f27280cba271efb7318",
                 "2e78272c4d0940fa51c84cf07df93431d9bf4d002158314a462ccfbf219211cf",
                 "bbce45263c2e8b15f704adbb72dca7276fa74a4e447fa7f795a80a2aa01a55d6",
@@ -329,8 +331,9 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "78c2479186648f639e526755c6ab4b50935ac8cdac0a2d48ddfdbe69b9febb02",
+            "current_sha256": "f74a9b9a24f88e38696c57236a510df1bf9a5f0ecc853ca9574939be244cd316",
             "previous_sha256": [
+                "78c2479186648f639e526755c6ab4b50935ac8cdac0a2d48ddfdbe69b9febb02",
                 "5031bd45fa65ead52d5a6789319758b6c76ac5885c3b541a34a384807974d44b",
                 "691a67728c97b2e5b9648e388bec53ae9d1044fda3cbba22eea71a947dc09536",
                 "7df1280e74853ffa024abec314545e8d97f3f9724d29a6adbfe99e633d5aed4d",
@@ -593,8 +596,10 @@
         },
         {
             "path": "docker-compose.command-limits.yml",
-            "current_sha256": "24ad45fe2f9e06f6e8eb7ac300128e4ff19709179082569f168b2fc9db240479",
-            "previous_sha256": [],
+            "current_sha256": "68b04f4ddf5b176b1d0b30f3dae8894e637341f67a95ad1fc457c58b6ff8e99c",
+            "previous_sha256": [
+                "24ad45fe2f9e06f6e8eb7ac300128e4ff19709179082569f168b2fc9db240479"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": true,
@@ -748,8 +753,9 @@
         },
         {
             "path": "docker-compose.worker.yml",
-            "current_sha256": "0298aba442616bff8ec70de2a95342acbffa16e4b80f8e2e64c7195863345641",
+            "current_sha256": "46618d81fd20edddaacd39917b674dd52d89ffd6354c9bf77e0474d1a970f6ec",
             "previous_sha256": [
+                "0298aba442616bff8ec70de2a95342acbffa16e4b80f8e2e64c7195863345641",
                 "74cf171c18b12b8ed1c902c066e009835252ab28f6c6e841b567065386fd4288",
                 "55b43c200d66999b1fe65f2decd45a4eb2c1580b95e180a77431ca42287e0112",
                 "b48d1d430ad9cbbf8cfb8e228f13737c9e18cb911a759ebcf3dfd77f9fbdb9e9",
@@ -774,8 +780,9 @@
         },
         {
             "path": "docker-compose.yml",
-            "current_sha256": "e1526d7f59b83b4ade5b6fdcf11f91fce3a5183655675be54b2d76d9a6dbae2f",
+            "current_sha256": "e9df1d420f81c8b713f58d44e1b32cb19de7cfcffec480900eac71c5eeb624c3",
             "previous_sha256": [
+                "e1526d7f59b83b4ade5b6fdcf11f91fce3a5183655675be54b2d76d9a6dbae2f",
                 "51cffaf8b62d610d77efc3a95781ee56e6d806abeee2e572d82e8cab89dbab2c",
                 "4bc3d56f0cd1f7c7d443098df0e107f50d6baaec6dd83979ec0c6f12d6920144",
                 "303821e3a6468cf9e8b2f5d8f72039d0c91654e466828af20f6ff74fb7045b18",

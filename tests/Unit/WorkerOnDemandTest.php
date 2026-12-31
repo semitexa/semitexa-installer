@@ -148,7 +148,7 @@ final class WorkerOnDemandTest extends TestCase
                 $said = $this->said('again in 60s');
 
                 self::assertStringContainsString('worker: scheduler:work default --until-idle exited (137); again in 60s', $said);
-                self::assertSame($named, str_contains($said, 'worker: scheduler:work default --until-idle took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env'), $file . $said);
+                self::assertSame($named, str_contains($said, 'worker: a process of the worker was ended for its memory: raise WORKER_MEMORY_LIMIT in .env'), $file . $said);
                 $this->stop();
             }
         }

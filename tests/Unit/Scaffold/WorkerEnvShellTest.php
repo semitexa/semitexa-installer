@@ -139,7 +139,7 @@ final class WorkerEnvShellTest extends TestCase
             . 'compose_bin(){ echo "$FAKE_DOCKER"; }; compose_all_args(){ echo "-f docker-compose.yml"; }' . "\n"
             . 'stack_warn_live_agents(){ :; }; stack_event(){ :; }; project_ownership_reclaim(){ :; }' . "\n"
             // The limits and the check before down are ACommandHasAContainerOfItsOwnTest's.
-            . 'compose_reads_the_project(){ :; }; site_limits_unread(){ :; }; site_has_its_own_image(){ false; }; env_export_compose_context(){ :; }' . "\n"
+            . 'up_reads_the_files(){ :; }; down_reads_the_files(){ :; }; docker_takes_the_limits(){ :; }; container_limits_aside(){ :; }; site_limits_unread(){ :; }; site_has_its_own_image(){ false; }; env_export_compose_context(){ :; }' . "\n"
             // The wait for the app to answer is ServerStartWaitsForTheAppTest's: here it answers.
             . 'server_start_wait_for_app(){ :; }' . "\n"
             . 'server_restart_build_or_warn(){ echo build >> "$RAN_LOG"; }; run_compose(){ echo "run_compose $*" >> "$RAN_LOG"; }' . "\n"

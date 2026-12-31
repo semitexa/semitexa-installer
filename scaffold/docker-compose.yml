@@ -302,6 +302,7 @@ services:
                  docker-compose.ollama.yml docker-compose.worker.yml \
                  docker-compose.edge.yml \
                  docker-compose.http.yml docker-compose.command.yml \
+                 docker-compose.command-limits.yml \
                  docker-compose.override.yml.example \
                  bin/semitexa
         do

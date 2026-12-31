@@ -142,7 +142,7 @@ services:
             [ -z "$$stopping" ] || break
             # 137 is a kill; the count that grew meanwhile says what for.
             if [ "$$rc" = 137 ] && [ "$$(ended)" != "$$before" ]; then
-              echo "worker: $$* took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart" >&2
+              echo "worker: a process of the worker was ended for its memory: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart" >&2
             fi
             # A command that finished its work (scheduler:plan) is not news.
             [ "$$rc" = 0 ] || echo "worker: $$* exited ($$rc); again in $${pause}s" >&2

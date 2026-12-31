@@ -35,7 +35,10 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
             case " $* " in
                 ' info '*) [ -z "$DOCKER_MEMORY" ] || printf '%s ["name=seccomp"]\n' "$DOCKER_MEMORY" ;;
                 *' ps -q app '*) echo 0123456789abcdef ;;
-                *' ps '*) env | grep '^HTTP_\|^WORKER_[MC]' | sort > "$CALLS.ps"; [ -z "$PS_FAILS" ] || { echo "$PS_FAILS" >&2; exit 1; }; echo 'running 0123456789abcdef' ;;
+                *' ps '*) env | grep '^HTTP_\|^WORKER_[MC]' | sort > "$CALLS.ps"; [ -z "$PS_FAILS" ] || { echo "$PS_FAILS" >&2; exit 1; }
+                    if [ -n "$GONE" ] && [ -e "$CALLS.probe" ]; then echo 'restarting 0123456789abcdef'; else echo 'running 0123456789abcdef'; fi ;;
+                *' down '*) env | grep '^HTTP_\|^WORKER_[MC]\|^COMPOSE_PROJECT' | sort > "$CALLS.down" ;;
+                *' --entrypoint true '*) env > "$CALLS.probe"; [ -z "$NOT_TAKEN" ] || { echo "$NOT_TAKEN" >&2; exit 1; }; exit 0 ;;
                 *' image inspect '*) [ -z "$NO_IMAGE" ] || exit 1 ;;
                 *' events '*) printf '%s' "$OOM" ;;
                 *' config --images '*) echo shop-app ;;
@@ -148,6 +151,8 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         [, , , $calls] = $this->launcher('orm:status', "HTTP_IMAGE=http\n", ['CONFIG' => $this->tmp . '/config']);
 
         self::assertSame($taken, preg_match('/ -f docker-compose\.http\.yml ps /', $calls) === 1, $calls);
+        // `config --images` and `config --format json` are other questions.
+        self::assertLessThanOrEqual(1, preg_match_all('/ config app$/m', $calls), 'asked once for all the lists of files');
     }
 
     /**
@@ -164,11 +169,20 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
             self::assertSame(0, $exit, $env);
             self::assertMatchesRegularExpression('/ -f docker-compose\.override\.yml .*-f docker-compose\.command-limits\.yml run /', $calls, $env);
         }
-        self::assertStringContainsString("\n    deploy:\n      resources:\n        limits: !reset null\n", (string) file_get_contents($this->tmp . '/app/docker-compose.command-limits.yml'));
+        self::assertStringContainsString("\n    deploy:\n      resources:\n        limits: !reset null\n        reservations:\n          memory: !reset null\n    mem_reservation: !reset null\n", (string) file_get_contents($this->tmp . '/app/docker-compose.command-limits.yml'));
+
+        [, , , $calls] = $this->launcher('install', "CLI_CPUS=2\n");
+        self::assertMatchesRegularExpression('/ -f docker-compose\.command-limits\.yml run .* composer install /', $calls);
 
         [, , , $calls] = $this->launcher('orm:status', "CLI_MEMORY_LIMIT=0\nCLI_CPUS=0\n");
         self::assertStringContainsString(' run ', $calls);
         self::assertStringNotContainsString('command-limits', $calls, 'no limit of a command: the override\'s holds');
+
+        // A bin/semitexa that came without its compose files.
+        unlink($this->tmp . '/app/docker-compose.command-limits.yml');
+        [$exit, , , $calls] = $this->launcher('orm:status', "CLI_CPUS=2\n");
+        self::assertSame(0, $exit);
+        self::assertStringNotContainsString('command-limits', $calls);
     }
 
     /** What runs a command with a list of files made for the site: the E2E phase. */
@@ -223,6 +237,10 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         self::assertStringContainsString('CLI_MEMORY_LIMIT=300m in .env', $said);
         self::assertStringContainsString('The site has a container of its own and was not touched', $said);
 
+        [, , $said] = $this->launcher('media:work', '', ['COMMAND_EXIT' => '137', 'OOM' => "oom\n"]);
+        self::assertStringContainsString("by the limit this project's compose files give app", $said);
+        self::assertStringContainsString('Set CLI_MEMORY_LIMIT in .env: commands have that one instead.', $said);
+
         [$exit, , $said, $calls] = $this->launcher('media:work', "CLI_MEMORY_LIMIT=300m\n", ['COMMAND_EXIT' => '7']);
         self::assertSame(7, $exit, 'the command\'s own exit code');
         self::assertStringNotContainsString('CLI_MEMORY_LIMIT', $said, 'it failed for another reason');
@@ -239,6 +257,8 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         yield 'nothing' => ['0%', '', true];
         yield 'no number' => ['half%', '', true];
         yield 'an amount' => ['2g', '2g', false];
+        yield 'an amount in full' => ['512MiB', '512MiB', false];
+        yield 'a word' => ['lots', '', true];
     }
 
     /** Compose takes an amount only, so a share becomes one here. */
@@ -251,7 +271,11 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
 
         $limit = ctype_digit($expected) ? (string) (intdiv((int) $total[1] * 1024, 100) * (int) $expected) : ($expected === '' ? '0' : $expected);
         self::assertContains('SEMITEXA_CLI_MEMORY=' . $limit, $this->environment());
-        self::assertSame($refused ? 1 : 0, substr_count($said, "CLI_MEMORY_LIMIT={$setting} is no share of the memory"), $said);
+        self::assertSame($refused ? 1 : 0, substr_count($said, "Not a limit, so commands run without it: CLI_MEMORY_LIMIT={$setting} ("), $said);
+
+        [, , $said] = $this->launcher('orm:status', "CLI_CPUS=0,5\nCLI_MEMORY_LIMIT={$setting}\n");
+        self::assertContains('SEMITEXA_CLI_CPUS=0', $this->environment());
+        self::assertStringContainsString('without it: CLI_CPUS=0,5 (0.5, 2)', $said);
     }
 
     /** Docker Desktop has a machine of its own, and DOCKER_HOST another one: a share of this one could be more than all of that. */
@@ -270,33 +294,66 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
     #[Test]
     public function nothing_is_stopped_where_compose_cannot_read_the_files(): void
     {
-        foreach (['server:stop', 'server:restart'] as $command) {
-            [$exit, $out, $said, $calls] = $this->launcher($command, "HTTP_MEMORY_LIMIT=1g\n", ['UNREADABLE' => "services.app: can't set distinct values on 'mem_limit' and 'deploy.resources.limits.memory'"]);
+        foreach ([['server:stop', 'PS_FAILS'], ['server:restart', 'PS_FAILS'], ['server:restart', 'UNREADABLE']] as [$command, $fails]) {
+            [$exit, $out, $said, $calls] = $this->launcher($command, "HTTP_MEMORY_LIMIT=1g\n", [$fails => "services.app: can't set distinct values on 'mem_limit' and 'deploy.resources.limits.memory'"]);
 
             self::assertSame(1, $exit, $command);
-            self::assertStringContainsString('Nothing was stopped: Docker Compose cannot read this project\'s files with .env as it is now.', $out . $said);
+            self::assertStringContainsString('Nothing was stopped: Docker Compose cannot read this project\'s files', $out . $said);
             self::assertStringContainsString("can't set distinct values on 'mem_limit'", $said, 'in the words of Compose');
-            self::assertStringContainsString('exclude each other: keep one of the two.', $said);
-            self::assertStringContainsString(' config', $calls);
+            self::assertSame($fails === 'UNREADABLE', str_contains($said, 'exclude each other: keep one of the two.'));
+            self::assertStringContainsString($fails === 'UNREADABLE' ? ' config --quiet' : ' ps ', $calls);
             self::assertDoesNotMatchRegularExpression('/ (down|up|rm|disconnect|build)( |$)/m', $calls, $command);
+        }
+        // The router has no container here: that it is asked last is read.
+        foreach (['cmd_server_stop' => 'down_reads_the_files || exit 1', 'cmd_server_restart' => 'docker_takes_the_limits || exit 1'] as $function => $check) {
+            $body = $this->functions($function);
+            $at = array_map(static fn (string $line): int|false => strpos($body, $line), [$check, 'router_detach_project', 'compose_with_all_files down']);
+            self::assertNotContains(false, $at, $function);
+            self::assertSame($at, self::ascending($at), $function);
         }
     }
 
-    /** Compose reads it, Docker refuses it, and by then the old containers were gone. */
+    /** What stops containers needs no limit, and knows the services of every file: the edge's too, left from another setting. */
     #[Test]
-    public function a_restart_is_refused_where_docker_would_refuse_the_two_limits(): void
+    public function a_stop_reads_all_files_and_no_limit(): void
     {
-        foreach (['536870912' => true, '134217728' => false] as $memory => $refused) {
-            file_put_contents($this->tmp . '/config', "name: shop\nservices:\n  app:\n    mem_limit: \"{$memory}\"\n    memswap_limit: \"268435456\"\n");
-            [$exit, $out, $said, $calls] = $this->launcher('server:restart app', "HTTP_MEMORY_LIMIT=256m\n", ['CONFIG' => $this->tmp . '/config']);
+        [$exit, , , $calls] = $this->launcher('server:stop', "HTTP_MEMORY_LIMIT=75%\nWORKER_CPUS=0,5\nCOMPOSE_PROJECT_NAME=shop\n");
 
-            self::assertSame($refused, str_contains($out . $said, 'Nothing was stopped: app has two limits of its memory.'), $out . $said);
-            self::assertSame(!$refused, str_contains($calls, ' up '), $calls);
-            self::assertTrue(!$refused || $exit === 1);
+        self::assertSame(0, $exit);
+        self::assertMatchesRegularExpression('/ -f docker-compose\.edge\.yml down --remove-orphans$/m', $calls);
+        self::assertSame(['COMPOSE_PROJECT_NAME=shop', 'HTTP_CPUS=0', 'HTTP_MEMORY_LIMIT=0', 'WORKER_CPUS=0', 'WORKER_MEMORY_LIMIT=0'], file($this->tmp . '/calls.down', FILE_IGNORE_NEW_LINES));
+    }
+
+    /**
+     * More processors than the machine has, a limit under a reservation, two that
+     * differ: Compose takes them and Docker does not, and by then the old
+     * containers were gone. Docker is asked for a container that does nothing.
+     */
+    #[Test]
+    public function a_restart_asks_docker_for_the_limits_before_it_stops_anything(): void
+    {
+        $refusal = 'range of CPUs is from 0.01 to 2.00, as there are only 2 CPUs available';
+        foreach (['HTTP_CPUS=64' => ['app', ' -f docker-compose.command.yml'], 'WORKER_CPUS=64' => ['worker', '']] as $limit => [$service, $beside]) {
+            [$exit, $out, $said, $calls] = $this->launcher('server:restart', $limit . "\n", ['NOT_TAKEN' => $refusal]);
+
+            self::assertSame(1, $exit, $limit);
+            self::assertStringContainsString("Nothing was stopped: Docker does not take the {$service} with its limits", $out . $said);
+            self::assertStringContainsString($refusal, $said, 'in the words of Docker');
+            self::assertMatchesRegularExpression('/' . preg_quote($beside, '/') . ' run --rm --no-deps -T --entrypoint true ' . $service . '$/m', $calls);
+            self::assertContains($limit, file($this->tmp . '/calls.probe', FILE_IGNORE_NEW_LINES) ?: [], 'with the limit it is about');
+            self::assertStringNotContainsString(' down ', $calls);
         }
-        file_put_contents($this->tmp . '/config', "name: shop\nservices:\n  app:\n    mem_limit: \"536870912\"\n    memswap_limit: \"268435456\"\n");
-        [, , , $calls] = $this->launcher('server:stop', "HTTP_MEMORY_LIMIT=256m\n", ['CONFIG' => $this->tmp . '/config']);
-        self::assertStringContainsString(' down --remove-orphans', $calls, 'no container is made: nothing to refuse');
+
+        [$exit, , , $calls] = $this->launcher('server:restart', "HTTP_CPUS=64\n", ['NOT_TAKEN' => 'cannot join a container that is not running', 'GONE' => '1']);
+        self::assertStringContainsString(' down ', $calls, 'a site that fails and starts over again had gone meanwhile');
+
+        [, , , $calls] = $this->launcher('server:restart', "CLI_CPUS=64\nHTTP_CPUS=0\n", ['NOT_TAKEN' => $refusal]);
+        self::assertStringContainsString(' down ', $calls);
+        self::assertStringNotContainsString('--entrypoint true', $calls, 'without a limit of theirs nothing is asked: as before');
+
+        [, , , $calls] = $this->launcher('server:restart redis', "HTTP_CPUS=64\n", ['NOT_TAKEN' => $refusal]);
+        self::assertStringContainsString(' up ', $calls);
+        self::assertStringNotContainsString('--entrypoint true', $calls, 'Compose keeps the container of a service until it has the new one');
     }
 
     /** Compose reads every service before it answers about one. */
@@ -332,6 +389,17 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         $said = $this->unread($env);
         self::assertStringContainsString("WARN HTTP_MEMORY_LIMIT and HTTP_CPUS limit nothing here: this project's docker-compose.yml is its own", $said);
         self::assertSame(1, substr_count($said, 'WARN '), 'the worker has the new file, and a command a file of its own: ' . $said);
+    }
+
+    /**
+     * @param array<int, int|false> $numbers
+     * @return array<int, int|false>
+     */
+    private static function ascending(array $numbers): array
+    {
+        sort($numbers);
+
+        return $numbers;
     }
 
     private function unread(string $env): string
@@ -428,6 +496,7 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         @unlink($this->tmp . '/calls');
         // What an earlier launch left would answer for one that never got to Compose.
         @unlink($this->tmp . '/calls.env');
+        @unlink($this->tmp . '/calls.probe');
         file_put_contents($this->tmp . '/app/.env', "SEMITEXA_APP_ID=x\n" . $env);
         exec(sprintf(
             'cd %s && env -i HOME=%s CALLS=%s PATH=%s:/usr/bin:/bin %s timeout 60 sh bin/semitexa %s </dev/null 2>%s',
