@@ -428,6 +428,45 @@ final class ACommandHasAContainerOfItsOwnTest extends TestCase
         }
     }
 
+    /** A project the services write in through its group (setgid): what the launcher makes there is theirs to write too. */
+    #[Test]
+    public function a_new_directory_can_be_written_by_the_group_its_parent_can(): void
+    {
+        mkdir($this->tmp . '/app/var/cache', recursive: true);
+        chmod($this->tmp . '/app/var/cache', 0o2775);
+        chmod($this->tmp . '/app', 0o755);
+
+        [$exit, , $said] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+
+        self::assertSame(0, $exit, $said);
+        self::assertSame(0o020, (int) fileperms($this->tmp . '/app/var/cache/site') & 0o020);
+        self::assertDirectoryIsWritable($this->tmp . '/app/public');
+        self::assertSame(0o700, (int) fileperms($this->tmp . '/app/public') & 0o720, 'and only by its owner where the parent is not');
+    }
+
+    /** Docker mounts no file over a directory, and by then the old containers were gone. */
+    #[Test]
+    public function something_else_in_the_place_of_a_directory_stops_the_restart_before_the_site(): void
+    {
+        mkdir($this->tmp . '/app/var/cache', recursive: true);
+        $site = $this->tmp . '/app/var/cache/site';
+
+        self::assertTrue(touch($site));
+        [$exit, $out, $said, $calls] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('The site needs a directory var/cache/site', $out . $said);
+        self::assertStringContainsString(' ps ', $calls);
+        self::assertStringNotContainsString(' down ', $calls);
+
+        unlink($site);
+        self::assertTrue(symlink('/nowhere', $site));
+        [$exit, $out, $said, $calls] = $this->launcher('server:restart', "HTTP_IMAGE=http\n");
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('The site needs a directory var/cache/site', $out . $said);
+        self::assertStringContainsString(' ps ', $calls);
+        self::assertStringNotContainsString(' down ', $calls);
+    }
+
     /** Its code is mounted for reading only, and Docker makes a missing directory root's. */
     #[Test]
     public function a_site_with_an_image_of_its_own_finds_the_directories_it_writes_in(): void

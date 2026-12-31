@@ -676,7 +676,7 @@ up_reads_the_files() {
 # does not now.
 docker_takes_the_limits() {
     is_app_running && [ -n "$APP_CONTAINER" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 0
-    site_places
+    site_places || return 1
     # `run` starts a service whose profile is off, and builds its image.
     _dtl_services=" $(run_compose config --services 2>/dev/null | tr '\n' ' ')"
     for _dtl_of in 'HTTP app' 'WORKER worker'; do
@@ -4604,7 +4604,7 @@ prebuilt_images_ready() {
 # `docker compose up` that, under SEMITEXA_IMAGE_BUILD=off, takes the loaded
 # images as they are and never asks a registry.
 compose_up_loaded() {
-    site_places
+    site_places || return 1
     if images_built_here; then
         run_compose up "$@"
     else
@@ -4620,9 +4620,16 @@ site_places() {
     _sp_owner=''
     [ "$(id -u)" != 0 ] || _sp_owner="$(env_export_compose_context; printf '%s:%s' "$SEMITEXA_UID" "$SEMITEXA_GID")"
     for _sp_place in var var/cache var/cache/site public public/assets public/assets/ssr; do
-        [ ! -d "$PROJECT_ROOT/$_sp_place" ] || continue
-        mkdir "$PROJECT_ROOT/$_sp_place" || return 0
-        [ -z "$_sp_owner" ] || chown "$_sp_owner" "$PROJECT_ROOT/$_sp_place"
+        _sp_path="$PROJECT_ROOT/$_sp_place"
+        [ ! -d "$_sp_path" ] || continue
+        if [ -e "$_sp_path" ] || [ -L "$_sp_path" ]; then
+            error "The site needs a directory $_sp_place, and something else is there: a file, or a link that leads nowhere. Nothing was changed; move it away and run this again."
+            return 1
+        fi
+        mkdir "$_sp_path" || return 0
+        [ -z "$_sp_owner" ] || chown "$_sp_owner" "$_sp_path"
+        # A project the services write in through its group: a umask had taken that from the new one.
+        [ -z "$(find "${_sp_path%/*}" -prune -perm -020)" ] || chmod g+w "$_sp_path"
     done
 }
 

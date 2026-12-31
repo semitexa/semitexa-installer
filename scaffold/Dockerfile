@@ -248,6 +248,19 @@ RUN printf '%s\n' \
     '    struct sock_fprog program = { bytes / sizeof *rules, rules };' \
     '    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);' \
     '}' \
+    '/* Mountinfo writes a space, a tab, a newline and a backslash (92) as three octal digits after a backslash. */' \
+    'static int may_be_written(char *path)' \
+    '{' \
+    '    char *to = path;' \
+    '    for (const char *from = path; *from != 0; from++) {' \
+    '        int escaped = *from == 92 && strspn(from + 1, "01234567") >= 3;' \
+    '        *to++ = escaped ? (from[1] - 48) * 64 + (from[2] - 48) * 8 + from[3] - 48 : *from;' \
+    '        if (escaped) from += 3;' \
+    '    }' \
+    '    *to = 0;' \
+    '    size_t top = strcspn(path + 1, "/");' \
+    '    return !(top == 4 && strncmp(path, "/proc", 5) == 0) && !(top == 3 && strncmp(path, "/sys", 4) == 0);' \
+    '}' \
     'static void writable_places(void)' \
     '{' \
     '    const __u64 file = LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_TRUNCATE;' \
@@ -264,7 +277,7 @@ RUN printf '%s\n' \
     '    char line[4096], path[1024], mode[8];' \
     '    while (places != -1 && fgets(line, sizeof line, mounts) != NULL) {' \
     '        if (sscanf(line, "%*s %*s %*s %*s %1023s %7[^, ]", path, mode) != 2 || strcmp(mode, "rw") != 0) continue;' \
-    '        if (strncmp(path, "/proc", 5) == 0 || strncmp(path, "/sys", 4) == 0) continue;' \
+    '        if (!may_be_written(path)) continue;' \
     '        struct landlock_path_beneath_attr place = { .parent_fd = open(path, O_PATH | O_CLOEXEC) };' \
     '        struct stat is;' \
     '        if (place.parent_fd == -1) continue;' \

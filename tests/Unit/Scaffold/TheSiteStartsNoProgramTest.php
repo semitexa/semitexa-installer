@@ -167,6 +167,29 @@ final class TheSiteStartsNoProgramTest extends TestCase
         self::assertSame([0, "11\n"], $this->sh($this->withTheLibrary() . $php));
     }
 
+    /** What the container has mounted for writing is read from the kernel's list, which writes a space as \040. */
+    #[Test]
+    public function a_place_mounted_for_writing_is_known_by_its_whole_name(): void
+    {
+        file_put_contents($this->tmp . '/names.c', <<<'C'
+            #include "site-guard.c"
+            int main(int argc, char **argv)
+            {
+                for (int i = 1; i < argc; i++) {
+                    int may = may_be_written(argv[i]);
+                    printf("%s %s\n", argv[i], may ? "yes" : "no");
+                }
+                return 0;
+            }
+            C);
+        self::assertSame([0, ''], $this->sh(sprintf('gcc -o %1$s/names %1$s/names.c', escapeshellarg($this->tmp))));
+
+        self::assertSame(
+            [0, "/ yes\n/proc no\n/proc/sys no\n/process-data yes\n/sys no\n/sys/fs/cgroup no\n/sysdata yes\n/app/up load\\s yes\n/app/var yes\n"],
+            $this->sh(escapeshellarg($this->tmp . '/names') . " / /proc /proc/sys /process-data /sys /sys/fs/cgroup /sysdata '/app/up\\040load\\134s' /app/var"),
+        );
+    }
+
     private function withTheLibrary(): string
     {
         return 'LD_PRELOAD=' . escapeshellarg($this->tmp . '/parts/usr/local/lib/semitexa/site-guard.so') . ' ';
