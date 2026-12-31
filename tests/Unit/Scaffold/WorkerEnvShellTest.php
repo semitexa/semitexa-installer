@@ -131,13 +131,15 @@ final class WorkerEnvShellTest extends TestCase
         chmod($docker, 0o755);
 
         $script = (string) file_get_contents(dirname(__DIR__, 3) . '/scaffold' . '/bin/semitexa');
-        preg_match_all('/^(env_val|compose_write_worker_env|cmd_server_restart)\(\) \{\n.*?^\}$/ms', $script, $m);
-        self::assertCount(3, $m[0], 'the three functions must still exist in bin/semitexa');
+        preg_match_all('/^(env_val|compose_write_worker_env|compose_with_all_files|cmd_server_restart)\(\) \{\n.*?^\}$/ms', $script, $m);
+        self::assertCount(4, $m[0], 'the four functions must still exist in bin/semitexa');
 
         $sh = 'warn(){ printf "WARN: %s\n" "$*"; }; error(){ printf "ERROR: %s\n" "$*"; }; info(){ :; }; success(){ :; }' . "\n"
             . 'env_merged_lines(){ cat "$PROJECT_ROOT/.env"; }' . "\n"
             . 'compose_bin(){ echo "$FAKE_DOCKER"; }; compose_all_args(){ echo "-f docker-compose.yml"; }' . "\n"
             . 'stack_warn_live_agents(){ :; }; stack_event(){ :; }; project_ownership_reclaim(){ :; }' . "\n"
+            // The limits and the check before down are ACommandHasAContainerOfItsOwnTest's.
+            . 'compose_reads_the_project(){ :; }; site_limits_unread(){ :; }; site_has_its_own_image(){ false; }; env_export_compose_context(){ :; }' . "\n"
             // The wait for the app to answer is ServerStartWaitsForTheAppTest's: here it answers.
             . 'server_start_wait_for_app(){ :; }' . "\n"
             . 'server_restart_build_or_warn(){ echo build >> "$RAN_LOG"; }; run_compose(){ echo "run_compose $*" >> "$RAN_LOG"; }' . "\n"

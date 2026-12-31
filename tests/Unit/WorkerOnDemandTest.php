@@ -139,17 +139,18 @@ final class WorkerOnDemandTest extends TestCase
     #[Test]
     public function a_run_that_took_too_much_memory_names_the_line_to_raise(): void
     {
-        $events = $this->tmp . '/memory.events';
-        // The count is the container's for its whole life: an earlier kill says nothing of this one.
-        foreach (['' => false, "sed -i 's/^oom_kill 2/oom_kill 3/' {$events}; " => true] as $first => $named) {
-            file_put_contents($events, "low 0\noom 2\noom_kill 2\noom_group_kill 0\n");
-            $this->start(self::SCHEDULE_ONLY, '60', "case \"\$*\" in *'work default'*) {$first}kill -KILL \$\$ ;; esac");
-            $this->calls(4);
-            $said = $this->said($named ? 'then server:restart' : 'again in 60s');
+        // cgroup 2 and 1. The count is the container's for its whole life: an earlier kill says nothing of this one.
+        foreach (['/memory.oom_control' => "oom_kill_disable 0\nunder_oom 0\noom_kill 2\n", '/memory.events' => "low 0\noom 2\noom_kill 2\noom_group_kill 0\n"] as $file => $counts) {
+            foreach (['' => false, "sed -i 's/^oom_kill 2/oom_kill 3/' {$this->tmp}{$file}; " => true] as $first => $named) {
+                file_put_contents($this->tmp . $file, $counts);
+                $this->start(self::SCHEDULE_ONLY, '60', "case \"\$*\" in *'work default'*) {$first}kill -KILL \$\$ ;; esac");
+                $this->calls(4);
+                $said = $this->said('again in 60s');
 
-            self::assertStringContainsString('worker: scheduler:work default --until-idle exited (137); again in 60s', $said);
-            self::assertSame($named, str_contains($said, 'raise WORKER_MEMORY_LIMIT in .env, then server:restart'), $said);
-            $this->stop();
+                self::assertStringContainsString('worker: scheduler:work default --until-idle exited (137); again in 60s', $said);
+                self::assertSame($named, str_contains($said, 'worker: scheduler:work default --until-idle took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env'), $file . $said);
+                $this->stop();
+            }
         }
     }
 
@@ -226,7 +227,7 @@ final class WorkerOnDemandTest extends TestCase
     {
         $yaml = (string) file_get_contents(dirname(__DIR__, 2) . '/scaffold/docker-compose.worker.yml');
         self::assertSame(1, preg_match('/^    command:\n      - sh\n      - -c\n      - \|\n((?:        .*\n|\n)+)/m', $yaml, $m), 'the worker command is an inline shell script');
-        file_put_contents($this->tmp . '/worker.sh', str_replace(['$$', '${PHP_MEMORY_LIMIT:-512M}', '/sys/fs/cgroup/memory.events'], ['$', '512M', $this->tmp . '/memory.events'], (string) preg_replace('/^        /m', '', $m[1])));
+        file_put_contents($this->tmp . '/worker.sh', str_replace(['$$', '${PHP_MEMORY_LIMIT:-512M}', '/sys/fs/cgroup/memory.events', '/sys/fs/cgroup/memory/memory.oom_control'], ['$', '512M', $this->tmp . '/memory.events', $this->tmp . '/memory.oom_control'], (string) preg_replace('/^        /m', '', $m[1])));
         file_put_contents($this->tmp . '/bin/php', "#!/bin/sh\necho \"\$*\" >> \"\$WORK_LOG\"\ncase \"\$*\" in *worker:processes) printf '{$listing}'; exit 0 ;; *worker:run) exec sleep 30 ;; esac\n{$phpDoes}\n");
         chmod($this->tmp . '/bin/php', 0o755);
         @unlink($this->tmp . '/work.log');

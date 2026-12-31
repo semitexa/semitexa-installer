@@ -262,7 +262,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
         $this->cloneOfALightProject();
         [, , $calls] = $this->launcher("sh -c 'composer require semitexa/media'");
 
-        self::assertMatchesRegularExpression('/ -f docker-compose\.command\.yml run --rm --no-deps --label semitexa\.command=\S+ -T app sh -c composer require semitexa\/media$/m', $calls);
+        self::assertMatchesRegularExpression('/ -f docker-compose\.command\.yml -f docker-compose\.command-limits\.yml run --rm --no-deps --label semitexa\.command=\S+ -T app sh -c composer require semitexa\/media$/m', $calls);
     }
 
     #[Test]

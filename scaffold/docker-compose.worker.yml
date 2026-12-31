@@ -117,8 +117,9 @@ services:
           pid=
           # The file a request leaves where it left work for this command.
           case "$$*" in 'media:work --until-idle') mark=var/run/work/media-work ;; *) mark= ;; esac
-          # How many processes of this container the memory limit has ended.
-          ended() { sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events 2>/dev/null; }
+          # How many processes of this container the memory limit has ended:
+          # cgroup 2, then 1.
+          ended() { sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null; }
           trap 'stopping=1; [ -z "$$pid" ] || kill -TERM "$$pid" 2>/dev/null' TERM INT
           while [ -z "$$stopping" ]; do
             before=$$(ended)
@@ -139,12 +140,12 @@ services:
             done
             pid=
             [ -z "$$stopping" ] || break
-            # A command that finished its work (scheduler:plan) is not news.
-            [ "$$rc" = 0 ] || echo "worker: $$* exited ($$rc); again in $${pause}s" >&2
             # 137 is a kill; the count that grew meanwhile says what for.
             if [ "$$rc" = 137 ] && [ "$$(ended)" != "$$before" ]; then
-              echo "worker: it took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env, then server:restart" >&2
+              echo "worker: $$* took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart" >&2
             fi
+            # A command that finished its work (scheduler:plan) is not news.
+            [ "$$rc" = 0 ] || echo "worker: $$* exited ($$rc); again in $${pause}s" >&2
             # In the background, so a TERM cuts the pause short; so does the mark.
             if [ -n "$$heeded" ]; then
               (n=0; while [ "$$n" -lt "$$pause" ] && [ ! -e "$$heeded" ]; do sleep 1; n=$$((n + 1)); done) &

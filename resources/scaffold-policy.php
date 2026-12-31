@@ -186,6 +186,13 @@ return [
         'preserve_executable' => false,
         'notes' => 'A command while the site runs, in a container of its own that joins the site\'s network and processes. Loaded by bin/semitexa for its own compose run, never for the site.',
     ],
+    'docker-compose.command-limits.yml' => [
+        'category' => 'infrastructure',
+        'critical' => false,
+        'auto_update' => true,
+        'preserve_executable' => false,
+        'notes' => 'A command\'s limits of memory and processor, loaded by bin/semitexa last for each command when .env sets CLI_MEMORY_LIMIT or CLI_CPUS.',
+    ],
     'docker-compose.edge.yml' => [
         'category' => 'infrastructure',
         'critical' => false,

@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-31T12:29:08+00:00",
+    "generated_at": "2026-12-31T12:57:12+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -19,8 +19,9 @@
         },
         {
             "path": ".env.default",
-            "current_sha256": "183d1d141f7ea8a1d2619c2a4ebd9eb78a0a6d37e7dc3da5feb14363fdd4b46a",
+            "current_sha256": "7b4623d186461997319c5053556e0e6c76c06e4c5ebd093630ab729e6c0c73f6",
             "previous_sha256": [
+                "183d1d141f7ea8a1d2619c2a4ebd9eb78a0a6d37e7dc3da5feb14363fdd4b46a",
                 "d42c2208278e7831ec007a588196233fda9e7c9cc346cae1dd3779ae97935e24",
                 "952e9346c391f76ee70a0c34c3f4a4231ab638c92aa7651aa2c7be5df69276c4",
                 "5009967a2a0e797c5a25b2152f0b358c34c6f06cfd11c1b5f298cdf334ad050a",
@@ -328,8 +329,11 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "7df1280e74853ffa024abec314545e8d97f3f9724d29a6adbfe99e633d5aed4d",
+            "current_sha256": "78c2479186648f639e526755c6ab4b50935ac8cdac0a2d48ddfdbe69b9febb02",
             "previous_sha256": [
+                "5031bd45fa65ead52d5a6789319758b6c76ac5885c3b541a34a384807974d44b",
+                "691a67728c97b2e5b9648e388bec53ae9d1044fda3cbba22eea71a947dc09536",
+                "7df1280e74853ffa024abec314545e8d97f3f9724d29a6adbfe99e633d5aed4d",
                 "baf0be020023dc86c47dbd32de5537e8fcae0441d056240ed65369855d84d3f0",
                 "cdc54315035dab7765cb5b3037b9b8345d8a3edcace3a381f4d3fca6922993ba",
                 "f350dbbfe514abe2c5332c825c9af7dc13191f59a55ac5e9c088eebca62cf615",
@@ -588,6 +592,16 @@
             "notes": "Project CLI entry point. Auto-replace only when the project file matches a recorded prior hash; preserve +x; backup before replace."
         },
         {
+            "path": "docker-compose.command-limits.yml",
+            "current_sha256": "24ad45fe2f9e06f6e8eb7ac300128e4ff19709179082569f168b2fc9db240479",
+            "previous_sha256": [],
+            "category": "infrastructure",
+            "critical": false,
+            "auto_update": true,
+            "preserve_executable": false,
+            "notes": "A command's limits of memory and processor, loaded by bin/semitexa last for each command when .env sets CLI_MEMORY_LIMIT or CLI_CPUS."
+        },
+        {
             "path": "docker-compose.command.yml",
             "current_sha256": "e06d972972418d7c1793f5d45f1a2306cfc14f8ba5c9c73e822cb16e3673d24c",
             "previous_sha256": [
@@ -734,8 +748,10 @@
         },
         {
             "path": "docker-compose.worker.yml",
-            "current_sha256": "55b43c200d66999b1fe65f2decd45a4eb2c1580b95e180a77431ca42287e0112",
+            "current_sha256": "0298aba442616bff8ec70de2a95342acbffa16e4b80f8e2e64c7195863345641",
             "previous_sha256": [
+                "74cf171c18b12b8ed1c902c066e009835252ab28f6c6e841b567065386fd4288",
+                "55b43c200d66999b1fe65f2decd45a4eb2c1580b95e180a77431ca42287e0112",
                 "b48d1d430ad9cbbf8cfb8e228f13737c9e18cb911a759ebcf3dfd77f9fbdb9e9",
                 "72d29f954e3c2db93f2cb32d5ef29648a8740df73504dfee980c20384bfcda12",
                 "462cb0af4ae719fc44faa14ea7796fbcf52c1afb0f0825dd08b63ab4324dd604",
@@ -758,8 +774,9 @@
         },
         {
             "path": "docker-compose.yml",
-            "current_sha256": "51cffaf8b62d610d77efc3a95781ee56e6d806abeee2e572d82e8cab89dbab2c",
+            "current_sha256": "e1526d7f59b83b4ade5b6fdcf11f91fce3a5183655675be54b2d76d9a6dbae2f",
             "previous_sha256": [
+                "51cffaf8b62d610d77efc3a95781ee56e6d806abeee2e572d82e8cab89dbab2c",
                 "4bc3d56f0cd1f7c7d443098df0e107f50d6baaec6dd83979ec0c6f12d6920144",
                 "303821e3a6468cf9e8b2f5d8f72039d0c91654e466828af20f6ff74fb7045b18",
                 "10fe02b46e212276b015514dc045b2d48d7f0e8b96b252c134ec19982ce367a5",

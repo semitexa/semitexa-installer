@@ -142,6 +142,7 @@ cp /installer/scaffold/docker-compose.router-net.yml       /app/docker-compose.r
 # The site's own image (HTTP_IMAGE=http in .env), and a command's own container.
 cp /installer/scaffold/docker-compose.http.yml             /app/docker-compose.http.yml
 cp /installer/scaffold/docker-compose.command.yml          /app/docker-compose.command.yml
+cp /installer/scaffold/docker-compose.command-limits.yml   /app/docker-compose.command-limits.yml
 # The contents, into the directory: a --force run over a project that has it
 # refreshes the framework's files in place (cp -R of the directory nested a
 # second edge/ inside the first). A project's own files in routes/ and sites/
@@ -259,6 +260,7 @@ chown "${_uid}:${_gid}" \
     /app/docker-compose.router-net.yml \
     /app/docker-compose.http.yml \
     /app/docker-compose.command.yml \
+    /app/docker-compose.command-limits.yml \
     /app/playwright.config.ts \
     /app/docker-compose.override.yml.example \
     /app/.env.default \

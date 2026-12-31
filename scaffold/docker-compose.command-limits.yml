@@ -1,0 +1,13 @@
+# What a command may take of the machine: CLI_MEMORY_LIMIT and CLI_CPUS in .env.
+#
+# bin/semitexa loads this file for its commands only, last of all, and only
+# where .env sets one of the two. A limit the project's override gives app is the
+# site's then, and is taken off here: Compose stops at two that differ.
+services:
+  app:
+    deploy:
+      resources:
+        limits: !reset null
+    mem_limit: ${SEMITEXA_CLI_MEMORY:-0}
+    memswap_limit: ${SEMITEXA_CLI_MEMORY:-0}
+    cpus: ${SEMITEXA_CLI_CPUS:-0}
