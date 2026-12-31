@@ -124,6 +124,22 @@ final class TheLightSetIsAChoiceTest extends TestCase
         self::assertFileDoesNotExist($this->tmp . '/app/.env');
     }
 
+    /** A project on SQLite keeps its data in the project's directory: `git add .` must not take it (review, essential#1). */
+    #[Test]
+    public function the_data_of_a_site_stays_out_of_git(): void
+    {
+        $project = $this->tmp . '/app';
+        copy(self::package() . '/scaffold/.gitignore', $project . '/.gitignore');
+        mkdir($project . '/var/database', 0o777, true);
+        mkdir($project . '/var/ledger', 0o777, true);
+        foreach (['var/database/semitexa.sqlite', 'var/database/semitexa.sqlite-wal', 'var/ledger/ledger.sqlite', '.env', '.env.essential'] as $file) {
+            file_put_contents($project . '/' . $file, 'x');
+        }
+        exec('cd ' . escapeshellarg($project) . ' && git init -q . && git add . 2>/dev/null && git ls-files', $added);
+
+        self::assertSame(['.env.essential', '.gitignore'], $added);
+    }
+
     private static function package(): string
     {
         return dirname(__DIR__, 3);

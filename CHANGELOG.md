@@ -13,6 +13,9 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 - `install --essential` makes a project of the light set, `semitexa/essential`: pages on SQLite and Redis, ten Semitexa packages, no MySQL and no NATS container. It writes `.env.essential` with the settings that make it light. Commit that file: where a clone has no `.env`, `bin/semitexa server:start` makes it from there. Without the option an installation is the full set, as before.
 - `SEMITEXA_ESSENTIAL_VERSION` in `.env` pins the first start of a light project to one release, as `SEMITEXA_ULTIMATE_VERSION` does for the full set.
 
+### Fixed
+- The project's `.gitignore` names `var/database/` and `var/ledger/`. A site on SQLite keeps its data there, and `git add .` put the file into the commit. **Check** a project that already runs on SQLite: `git ls-files var/database var/ledger` should list nothing. If it does, `git rm --cached` takes the file out of the next commit, not out of the history.
+
 ## 2026.12.31.0130 — 2026-12-31
 
 ### Added

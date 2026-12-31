@@ -15,6 +15,10 @@ var/test-results/
 # the database it ran against (a dev workspace measured 2140 of them), the
 # history of one machine's database rather than the project's source
 # (bench-scaffold-gitignore-runtime).
+# The site's data on SQLite (DB_SQLITE_PATH) and the ledger's file, with the
+# -wal and -shm files beside each: never source, and a commit would publish it.
+var/database/
+var/ledger/
 var/lock/*
 var/migrations/history/
 # The queue worker's live counters (semitexa-core QueueWorker).
