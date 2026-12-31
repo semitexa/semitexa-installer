@@ -7,7 +7,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 It begins with 2026.12.30.0435; what earlier releases changed is in their tags and pull requests.
 
-## Unreleased
+## 2026.12.31.0130 — 2026-12-31
 
 ### Added
 - `bin/semitexa preview:snapshots --before=<address> --after=<address>` takes pictures of the pages a change touches, in light and dark, and marks what differs. Name pages with `--page=/prices`; the two sides can be taken on different days. The pictures are in `var/run/preview-snapshots/<name>/`. It needs a `semitexa/dev` that can take them, and says so otherwise.
