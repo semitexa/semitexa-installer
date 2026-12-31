@@ -40,6 +40,9 @@ for _arg in "$@"; do
         --essential) ESSENTIAL=1 ;;
     esac
 done
+# Again over a light project (--force): it stays one. Its .env is written anew
+# below, and without its settings the next start would be on MySQL.
+if [ -f /app/.env.essential ]; then ESSENTIAL=1; fi
 SKELETON_TITLE="Semitexa Ultimate"
 [ "$ESSENTIAL" -eq 0 ] || SKELETON_TITLE="Semitexa Essential"
 

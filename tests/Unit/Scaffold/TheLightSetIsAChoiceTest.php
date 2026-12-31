@@ -92,36 +92,128 @@ final class TheLightSetIsAChoiceTest extends TestCase
     }
 
     #[Test]
-    public function a_clone_gets_its_env_from_the_committed_settings(): void
+    public function installing_again_over_a_light_project_keeps_it_light(): void
     {
-        file_put_contents($this->tmp . '/app/.env.default', "DB_DRIVER=mysql\n");
-        file_put_contents($this->tmp . '/app/.env.essential', "DB_DRIVER=sqlite\n");
+        $this->install('--essential');
+        $output = $this->install('--force');
 
-        self::assertSame(['INFO Made .env from .env.essential: this project runs on SQLite and Redis.', 'driver=sqlite'], $this->reconcile());
-        self::assertSame("DB_DRIVER=sqlite\n", file_get_contents($this->tmp . '/app/.env'));
+        self::assertStringContainsString("\nSEMITEXA_SKELETON=essential\n", (string) file_get_contents($this->tmp . '/app/.env'), 'its .env is written anew, and must not be the full set\'s');
+        self::assertStringContainsString('Semitexa Essential: installation complete', $output);
+    }
+
+    /**
+     * Whichever command comes first in a clone: orm:sync before server:start made
+     * the tables in MySQL, and the start then looked for them in SQLite.
+     */
+    #[Test]
+    public function a_clone_gets_its_env_before_any_command_starts_something(): void
+    {
+        foreach (['orm:sync', 'test:run --filter X', 'server:restart', 'sh -c true'] as $command) {
+            $this->cloneOfALightProject();
+            [, $output, $calls] = $this->launcher($command);
+
+            self::assertStringContainsString('Made .env from .env.essential', $output, $command);
+            self::assertStringStartsWith((string) file_get_contents(self::package() . '/commands/essential.env'), (string) file_get_contents($this->tmp . '/app/.env'), $command);
+            // `down` names every file, to remove what an earlier start left; the rest start or use services.
+            $starts = implode("\n", preg_grep('/ (up|run|exec|build) /', explode("\n", $calls)) ?: []);
+            self::assertStringContainsString('docker-compose.redis.yml', $starts, $command);
+            self::assertStringNotContainsString('docker-compose.mysql.yml', $starts, $command);
+            self::assertStringNotContainsString('docker-compose.nats.yml', $starts, $command);
+            self::assertSame(['.env', '.env.default', '.env.essential'], array_map('basename', glob($this->tmp . '/app/.env*') ?: []), $command . ': no copy left beside it');
+        }
+    }
+
+    #[Test]
+    public function what_it_says_about_env_is_not_in_the_commands_own_output(): void
+    {
+        $this->cloneOfALightProject();
+        [, $output] = $this->launcher('orm:status --json', '2>/dev/null');
+
+        self::assertSame("the command's answer", $output);
+        self::assertFileExists($this->tmp . '/app/.env');
+    }
+
+    #[Test]
+    public function a_command_that_only_shows_something_writes_nothing(): void
+    {
+        foreach (['help', 'list', '--help'] as $command) {
+            $this->cloneOfALightProject();
+            [$exit] = $this->launcher($command);
+
+            self::assertSame(0, $exit, $command);
+            self::assertFileDoesNotExist($this->tmp . '/app/.env', $command);
+        }
+    }
+
+    #[Test]
+    public function settings_that_cannot_be_copied_stop_the_command(): void
+    {
+        $this->cloneOfALightProject();
+        // As a full disk or a file nobody may read: the tests may run as root, who reads everything.
+        file_put_contents($this->tmp . '/bin/cp', "#!/bin/sh\nexit 1\n");
+        chmod($this->tmp . '/bin/cp', 0o755);
+        [$exit, $output, $calls] = $this->launcher('orm:sync');
+
+        self::assertSame(1, $exit, $output);
+        self::assertStringContainsString('Could not make .env from .env.essential', $output);
+        self::assertSame('', $calls, 'nothing is started: on MySQL it would have made the tables there');
+        self::assertFileDoesNotExist($this->tmp . '/app/.env');
     }
 
     #[Test]
     public function an_env_that_is_here_is_never_written_over(): void
     {
-        file_put_contents($this->tmp . '/app/.env.default', "DB_DRIVER=mysql\n");
-        file_put_contents($this->tmp . '/app/.env.essential', "DB_DRIVER=sqlite\n");
+        $this->cloneOfALightProject();
         file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=mysql\nDB_HOST=db\n");
-        self::assertSame(['driver=mysql'], $this->reconcile());
+        $this->launcher('orm:sync');
+        self::assertSame("DB_DRIVER=mysql\nDB_HOST=db\n", file_get_contents($this->tmp . '/app/.env'));
 
         unlink($this->tmp . '/app/.env');
         symlink('/nowhere/shared.env', $this->tmp . '/app/.env');
-        self::assertSame(['driver=mysql'], $this->reconcile(), 'a link this machine cannot follow is still the project\'s');
-        self::assertTrue(is_link($this->tmp . '/app/.env'));
+        $this->launcher('orm:sync');
+        self::assertTrue(is_link($this->tmp . '/app/.env'), 'a link this machine cannot follow is still the project\'s');
     }
 
     #[Test]
     public function a_project_of_the_full_set_gets_no_env_of_its_own(): void
     {
-        file_put_contents($this->tmp . '/app/.env.default', "DB_DRIVER=mysql\n");
+        $this->cloneOfALightProject();
+        unlink($this->tmp . '/app/.env.essential');
+        [, , $calls] = $this->launcher('orm:sync');
 
-        self::assertSame(['driver=mysql'], $this->reconcile());
         self::assertFileDoesNotExist($this->tmp . '/app/.env');
+        self::assertStringContainsString('docker-compose.mysql.yml', $calls, 'as before');
+    }
+
+    /** On SQLite the database is a file: the tests had the site's own (review, installer#170). */
+    #[Test]
+    public function tests_run_on_a_database_file_of_their_own(): void
+    {
+        self::assertMatchesRegularExpression(
+            '#^  phpunit:\n(?:(?!^  \S).*\n)*?      DB_SQLITE_PATH: \$\{DB_TEST_SQLITE_PATH:-var/database/semitexa_test\.sqlite\}$#m',
+            (string) file_get_contents(self::package() . '/scaffold/docker-compose.test.yml'),
+        );
+
+        $this->cloneOfALightProject();
+        file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\nDB_TEST_SQLITE_PATH=./var/database/shop.sqlite\n");
+        [$exit, $output, $calls] = $this->launcher('test:run --filter X');
+
+        self::assertSame(1, $exit, $output);
+        self::assertStringContainsString('DB_TEST_SQLITE_PATH and DB_SQLITE_PATH are both', $output);
+        self::assertStringNotContainsString('phpunit', $calls, 'refused before the first write');
+
+        file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\n");
+        [, , $calls] = $this->launcher('test:run --filter X');
+        self::assertStringContainsString('vendor/bin/phpunit', $calls, 'the default is another file');
+    }
+
+    #[Test]
+    public function sh_is_a_shell_in_the_app_container(): void
+    {
+        $this->cloneOfALightProject();
+        [, , $calls] = $this->launcher("sh -c 'composer require semitexa/media'");
+
+        self::assertStringContainsString('exec -T app sh -c composer require semitexa/media', $calls);
     }
 
     /** A project on SQLite keeps its data in the project's directory: `git add .` must not take it (review, essential#1). */
@@ -200,7 +292,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
         foreach ($env + ['ASKED' => $asked, 'SEMITEXA_GIT_INIT' => '0'] as $name => $value) {
             $variables .= $name . '=' . escapeshellarg($value) . ' ';
         }
-        exec('env -u SEMITEXA_SKELETON ' . $variables . 'PATH=' . escapeshellarg($bin) . ':"$PATH" sh -eu ' . escapeshellarg($this->tmp . '/setup.sh') . ' 2>&1', $output);
+        exec('env -u SEMITEXA_SKELETON -u SEMITEXA_ESSENTIAL_VERSION -u SEMITEXA_ULTIMATE_VERSION ' . $variables . 'PATH=' . escapeshellarg($bin) . ':"$PATH" sh -eu ' . escapeshellarg($this->tmp . '/setup.sh') . ' 2>&1', $output);
         $result = is_file($asked) ? (string) file_get_contents($asked) : implode("\n", $output);
         if (is_file($asked)) {
             unlink($asked);
@@ -212,23 +304,33 @@ final class TheLightSetIsAChoiceTest extends TestCase
         return $result;
     }
 
-    /** @return list<string> what local_app_reconcile() said, and the driver a start would read then */
-    private function reconcile(): array
+    /** /app as a clone has it: no .env, and the settings that make the project light. */
+    private function cloneOfALightProject(): void
     {
-        $launcher = (string) file_get_contents(self::package() . '/scaffold/bin/semitexa');
-        $functions = '';
-        foreach (['env_merged_lines', 'env_val', 'local_app_reconcile'] as $function) {
-            self::assertSame(1, preg_match('/^' . $function . '\(\) \{\n.*?^\}$/ms', $launcher, $match), $function);
-            $functions .= $match[0] . "\n";
-        }
-        $script = 'set -e; PROJECT_ROOT=' . escapeshellarg($this->tmp . '/app') . "\n"
-            . 'info() { printf "INFO %s\n" "$*"; }; warn() { printf "WARN %s\n" "$*"; }' . "\n"
-            // Past the seeding nothing of this machine's registry is touched.
-            . 'router_lock_acquire() { echo "driver=$(env_val DB_DRIVER)"; exit 0; }' . "\n"
-            . $functions . "local_app_reconcile\n";
-        file_put_contents($this->tmp . '/reconcile.sh', $script);
-        exec('sh ' . escapeshellarg($this->tmp . '/reconcile.sh') . ' 2>&1', $output);
+        exec('rm -rf ' . escapeshellarg($this->tmp . '/app') . ' ' . escapeshellarg($this->tmp . '/bin') . ' ' . escapeshellarg($this->tmp . '/calls'));
+        mkdir($this->tmp . '/app/vendor/bin', 0o777, true);
+        exec(sprintf('cp -R %s/scaffold/. %s && cp %s/commands/essential.env %s', self::package(), escapeshellarg($this->tmp . '/app'), self::package(), escapeshellarg($this->tmp . '/app/.env.essential')));
+        file_put_contents($this->tmp . '/app/composer.json', '{}');
+        file_put_contents($this->tmp . '/app/vendor/bin/semitexa', '');
+        file_put_contents($this->tmp . '/app/vendor/bin/phpunit', '');
+        mkdir($this->tmp . '/bin');
+        file_put_contents($this->tmp . '/bin/docker', "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> \"\$CALLS\"\ncase \" \$* \" in *' ps '*) echo running ;; *' exec '*) echo \"the command's answer\" ;; esac\n");
+        chmod($this->tmp . '/bin/docker', 0o755);
+    }
 
-        return array_values(array_filter($output, static fn (string $line): bool => $line !== ''));
+    /** @return array{int, string, string} the exit code, what was printed, what docker was asked */
+    private function launcher(string $command, string $streams = '2>&1'): array
+    {
+        exec(sprintf(
+            'cd %s && env -i HOME=%s CALLS=%s PATH=%s:/usr/bin:/bin timeout 60 sh bin/semitexa %s </dev/null %s',
+            escapeshellarg($this->tmp . '/app'),
+            escapeshellarg($this->tmp),
+            escapeshellarg($this->tmp . '/calls'),
+            escapeshellarg($this->tmp . '/bin'),
+            $command,
+            $streams,
+        ), $output, $exit);
+
+        return [$exit, implode("\n", $output), (string) @file_get_contents($this->tmp . '/calls')];
     }
 }

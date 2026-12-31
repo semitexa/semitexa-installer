@@ -10,10 +10,12 @@ It begins with 2026.12.30.0435; what earlier releases changed is in their tags a
 ## Unreleased
 
 ### Added
-- `install --essential` makes a project of the light set, `semitexa/essential`: pages on SQLite and Redis, ten Semitexa packages, no MySQL and no NATS container. It writes `.env.essential` with the settings that make it light. Commit that file: where a clone has no `.env`, `bin/semitexa server:start` makes it from there. Without the option an installation is the full set, as before.
+- `install --essential` makes a project of the light set, `semitexa/essential`: pages on SQLite and Redis, ten Semitexa packages, no MySQL and no NATS container. It writes `.env.essential` with the settings that make it light. Commit that file: where a clone has no `.env`, the first `bin/semitexa` command makes it from there. Without the option an installation is the full set, as before.
 - `SEMITEXA_ESSENTIAL_VERSION` in `.env` pins the first start of a light project to one release, as `SEMITEXA_ULTIMATE_VERSION` does for the full set.
+- `bin/semitexa sh` opens a shell in the app container, as your user: for `composer` and the tools in `vendor/bin`. `bin/semitexa sh -c '<command>'` runs one command there. The installer had named this command for a long time, and it was not there.
 
 ### Fixed
+- On SQLite `bin/semitexa test:run` ran the tests on the site's own database file. They get one of their own now, `var/database/semitexa_test.sqlite`; `DB_TEST_SQLITE_PATH` moves it, and naming the site's file there is refused. **Check** a site on SQLite whose tests write rows: what they left is still in its database.
 - The project's `.gitignore` names `var/database/` and `var/ledger/`. A site on SQLite keeps its data there, and `git add .` put the file into the commit. **Check** a project that already runs on SQLite: `git ls-files var/database var/ledger` should list nothing. If it does, `git rm --cached` takes the file out of the next commit, not out of the history.
 
 ## 2026.12.31.0130 — 2026-12-31

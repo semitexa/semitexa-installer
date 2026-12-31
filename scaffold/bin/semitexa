@@ -1710,6 +1710,29 @@ local_app_register_logic() {
     printf '%s' "$_assigned"
 }
 
+# A clone of a light project (semitexa/essential): .env is not committed, the
+# settings that make it light are, in .env.essential. Without them the clone
+# would start MySQL and NATS and look for its data there. Before any command
+# that starts something, not only server:start: orm:sync or test:run run first
+# made the tables in MySQL (review, installer#170). Never over an .env that is
+# here, a dangling link included: mv -n, as another command may make it at the
+# same moment. All of it on stderr: stdout is the command's.
+light_env_from_the_project() {
+    _env_file="$PROJECT_ROOT/.env"
+    if [ -e "$_env_file" ] || [ -L "$_env_file" ] || [ ! -f "$PROJECT_ROOT/.env.essential" ]; then
+        return 0
+    fi
+    _env_new="$_env_file.new.$$"
+    if ! cp "$PROJECT_ROOT/.env.essential" "$_env_new" || ! mv -n "$_env_new" "$_env_file"; then
+        rm -f "$_env_new"
+        error "Could not make .env from .env.essential, and without it this project would start on MySQL. Put it right, then run this again."
+        return 1
+    fi
+    # Still there where another command was first: its .env stays.
+    rm -f "$_env_new"
+    info "Made .env from .env.essential: this project runs on SQLite and Redis." >&2
+}
+
 # High-level reconcile for $PROJECT_ROOT: ensure SEMITEXA_APP_ID + SWOOLE_PORT
 # in .env are valid against the broker; rewrite .env if the assigned port
 # differs from what the project asked for. No-op when no .env.* file exists.
@@ -1717,15 +1740,6 @@ local_app_reconcile() {
     _env_file="$PROJECT_ROOT/.env"
     if [ ! -f "$_env_file" ] && [ ! -f "$PROJECT_ROOT/.env.default" ]; then
         return 0
-    fi
-
-    # A clone of a light project (semitexa/essential): .env is not committed,
-    # the settings that make it light are, in .env.essential. Without them the
-    # clone would start MySQL and NATS and look for its data there. Never over
-    # an .env that is here, a dangling link included.
-    if [ ! -e "$_env_file" ] && [ ! -L "$_env_file" ] && [ -f "$PROJECT_ROOT/.env.essential" ]; then
-        cp "$PROJECT_ROOT/.env.essential" "$_env_file"
-        info "Made .env from .env.essential: this project runs on SQLite and Redis."
     fi
 
     # Only under the lock: an allocation reading an entry while it is removed
@@ -4376,6 +4390,7 @@ cmd_list() {
     printf "%s%s Shell Commands (no PHP required):%s\n" "$C_BOLD" "$C_YELLOW" "$C_RESET"
     printf "  %-32s %s\n" "install"       "Run composer install inside Docker (no local PHP needed)"
     printf "  %-32s %s\n" "demo:install"  "Install semitexa/demo inside Docker"
+    printf "  %-32s %s\n" "sh [-c '<command>']" "A shell in the app container: composer, vendor/bin tools"
     printf "  %-32s %s\n" "server:start"   "Start Semitexa environment (Docker Compose)"
     printf "  %-32s %s\n" "server:stop"    "Stop Semitexa environment"
     printf "  %-32s %s\n" "server:restart" "Restart Semitexa environment and refresh env/config"
@@ -4571,6 +4586,22 @@ cmd_install() {
     if [ $? -eq 0 ]; then printf "\n"; success "Dependencies installed successfully!"; info "Next: bin/semitexa server:start"
     else printf "\n"; error "Installation failed. Check the output above."; exit 1; fi
     printf "\n"
+}
+
+# A shell in the app container, as your user: for composer and the tools of
+# vendor/bin. With arguments it is sh's own: bin/semitexa sh -c 'composer require …'.
+cmd_shell() {
+    if ! has_compose; then error "Docker Compose is required. Install Docker Desktop or docker-compose."; exit 1; fi
+    _tty=''
+    { [ -t 0 ] && [ -t 1 ]; } || _tty='-T'
+    if is_app_running; then
+        # shellcheck disable=SC2086 # empty, it must be no argument
+        run_compose exec $_tty app sh "$@"
+    else
+        info "The app is not running: a shell in a container of its own." >&2
+        # shellcheck disable=SC2086
+        run_compose run --rm --no-deps $_tty --user "$(id -u):$(id -g)" app sh "$@"
+    fi
 }
 
 cmd_demo_install() {
@@ -5219,6 +5250,16 @@ ${_url_clean}/tests"
         error "Tests create and drop tables; running them against the live database would destroy it."
         error "Set DB_TEST_DATABASE to a separate name (the default is semitexa_test)."
         exit 1
+    fi
+    # On SQLite the database is a file, and the phpunit service gets one of its own.
+    if [ "${DB_DRIVER:-$(env_val DB_DRIVER mysql)}" = sqlite ]; then
+        _live_db="${DB_SQLITE_PATH:-$(env_val DB_SQLITE_PATH var/database/semitexa.sqlite)}"
+        _test_db="${DB_TEST_SQLITE_PATH:-$(env_val DB_TEST_SQLITE_PATH var/database/semitexa_test.sqlite)}"
+        if [ "${_test_db#./}" = "${_live_db#./}" ]; then
+            error "DB_TEST_SQLITE_PATH and DB_SQLITE_PATH are both '$_live_db'."
+            error "Tests write into the database they run on. Name another file (the default is var/database/semitexa_test.sqlite)."
+            exit 1
+        fi
     fi
 
     ensure_test_database "$_compose" "$_overlays" "$_test_db"
@@ -6796,7 +6837,7 @@ if [ "$COMMAND" != "test:run" ]; then
                 ;;
             -h|--help)
                 case "$COMMAND" in
-                    list|server:*|local-router:*|local-domain:*|local-app:*|install|demo:install|init|self-test|lint:skin-legacy|lint:skin-tokens)
+                    list|server:*|local-router:*|local-domain:*|local-app:*|install|demo:install|init|self-test|sh|lint:skin-legacy|lint:skin-tokens)
                         printf 'Usage: bin/semitexa %s [options]\n' "$COMMAND"
                         cmd_list --shell-only
                         ;;
@@ -6808,6 +6849,11 @@ if [ "$COMMAND" != "test:run" ]; then
         esac
     done
 fi
+# Not for a command that only shows something.
+case "$COMMAND" in
+    -*|help|list|init|self-test) ;;
+    *) light_env_from_the_project || exit 1 ;;
+esac
 case "$COMMAND" in
     server:start)    cmd_server_start "$@" ;;
     server:stop)     cmd_server_stop "$@" ;;
@@ -6832,6 +6878,7 @@ case "$COMMAND" in
     lint:skin-legacy) cmd_lint_skin_legacy "$@" ;;
     lint:skin-tokens) cmd_lint_skin_tokens "$@" ;;
     install)         cmd_install "$@" ;;
+    sh)              cmd_shell "$@" ;;
     demo:install)    cmd_demo_install "$@" ;;
     test:run)        cmd_test_run "$@" ;;
     ai:verify)       cmd_ai_verify "$@" ;;

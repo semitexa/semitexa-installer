@@ -29,7 +29,7 @@ docker run --rm -v "$(pwd)":/app semitexa/installer install --essential
 
 The project is then [`semitexa/essential`](https://github.com/semitexa/semitexa-essential) in place of `semitexa/ultimate`: server-rendered pages on SQLite and Redis, ten Semitexa packages, no MySQL and no NATS container. The packages are the same ones, so a project moves to the full set by adding packages.
 
-The settings that make it light are in `.env.essential`. Commit it: `.env` is not committed, and `bin/semitexa server:start` in a clone makes it from there.
+The settings that make it light are in `.env.essential`. Commit it: `.env` is not committed, and the first `bin/semitexa` command in a clone makes it from there.
 
 Prerequisites: Docker with Compose v2 and a user in the `docker` group. No PHP or Composer on the host. Documentation: https://semitexa.com/docs
 
