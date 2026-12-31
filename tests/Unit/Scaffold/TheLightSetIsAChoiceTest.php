@@ -214,7 +214,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
         );
 
         $this->cloneOfALightProject();
-        foreach (['./var/database/shop.sqlite', 'var//database/shop.sqlite', '/var/www/html/var/database/shop.sqlite', 'var/run/../database/./shop.sqlite'] as $same) {
+        foreach (['./var/database/shop.sqlite', 'var//database/shop.sqlite', '/var/www/html/var/database/shop.sqlite', 'var/run/../database/./shop.sqlite', '../html/var/database/shop.sqlite'] as $same) {
             @unlink($this->tmp . '/calls');
             file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\nDB_TEST_SQLITE_PATH={$same}\n");
             // What the caller exports does not reach the containers past .env, so it must not reach the check.
@@ -224,6 +224,12 @@ final class TheLightSetIsAChoiceTest extends TestCase
             self::assertStringContainsString('are the same file', $output, $same);
             self::assertStringNotContainsString('phpunit', $calls, 'refused before the first write');
         }
+
+        // The site's own path is read from the .env files alone: an exported one must not hide its default.
+        file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_TEST_SQLITE_PATH=var/database/semitexa.sqlite\n");
+        [$exit, $output] = $this->launcher('test:run --filter X', '2>&1', 'DB_SQLITE_PATH=var/database/other.sqlite');
+        self::assertSame(1, $exit, $output);
+        self::assertStringContainsString('are the same file', $output);
 
         file_put_contents($this->tmp . '/app/.env', "DB_DRIVER=sqlite\nDB_SQLITE_PATH=var/database/shop.sqlite\n");
         [, , $calls] = $this->launcher('test:run --filter X');

@@ -4856,12 +4856,15 @@ phpunit_option_takes_value() {
     return 1
 }
 
-# A file of the project by one name, however its path is written: from the
-# container's root or this machine's, with //, ./ or ../ in it.
+# A file of the project by its one path in the container, however it is
+# written: relative, from this machine's root, with //, ./ or ../ in it.
 project_file_name() {
-    _pfn="$(printf '%s' "$1" | sed -e 's#//*#/#g' -e ':again' -e 's#^\./##' -e 's#/\./#/#' -e 's#[^/][^/]*/\.\./##' -e 't again')"
-    _pfn="${_pfn#/var/www/html/}"
-    printf '%s' "${_pfn#"$PROJECT_ROOT"/}"
+    case "$1" in
+        "$PROJECT_ROOT"/*) _pfn="/var/www/html/${1#"$PROJECT_ROOT"/}" ;;
+        /*) _pfn="$1" ;;
+        *) _pfn="/var/www/html/$1" ;;
+    esac
+    printf '%s' "$_pfn" | sed -e 's#//*#/#g' -e ':again' -e 's#/\./#/#' -e 's#^/\.\./#/#' -e 's#/[^/][^/]*/\.\./#/#' -e 't again'
 }
 
 cmd_test_run() {
@@ -5275,9 +5278,10 @@ ${_url_clean}/tests"
         exit 1
     fi
     # On SQLite the database is a file, and the phpunit service gets one of its
-    # own. Both as the containers get them: .env wins over the caller there.
+    # own. Each as its container gets it: the app reads its path from the .env
+    # files alone, compose fills in the tests' one, where .env wins over the caller.
     if [ "$(e2e_compose_val DB_DRIVER mysql)" = sqlite ]; then
-        _live_file="$(e2e_compose_val DB_SQLITE_PATH var/database/semitexa.sqlite)"
+        _live_file="$(env_val DB_SQLITE_PATH var/database/semitexa.sqlite)"
         _test_file="$(e2e_compose_val DB_TEST_SQLITE_PATH var/database/semitexa_test.sqlite)"
         if [ "$(project_file_name "$_test_file")" = "$(project_file_name "$_live_file")" ]; then
             error "DB_TEST_SQLITE_PATH ('$_test_file') and DB_SQLITE_PATH ('$_live_file') are the same file."

@@ -177,6 +177,15 @@ RUN printf '%s\n' \
     '</policymap>' \
     > /etc/ImageMagick-7/policy.xml
 
+# A second set of ini files, without imagick, for a site with no semitexa/media:
+# nothing else calls it, and loading it costs each container 5 MB. The line
+# PHP_INI_SCAN_DIR=/usr/local/etc/php/light.d in .env takes this set. An image
+# built from this one that adds an ini to conf.d runs this line again after it.
+RUN mkdir -p /usr/local/etc/php/light.d \
+    && for ini in /usr/local/etc/php/conf.d/*.ini; do \
+        case "$ini" in */docker-php-ext-imagick.ini) ;; *) ln -sf "$ini" /usr/local/etc/php/light.d/ ;; esac; \
+    done
+
 WORKDIR /var/www/html
 
 USER semitexa

@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-31T06:19:03+00:00",
+    "generated_at": "2026-12-31T06:31:57+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -19,8 +19,9 @@
         },
         {
             "path": ".env.default",
-            "current_sha256": "14e09d030c356253db9ce2e6d32771a71435f3cb6ce4b7255ddac130477aab00",
+            "current_sha256": "5009967a2a0e797c5a25b2152f0b358c34c6f06cfd11c1b5f298cdf334ad050a",
             "previous_sha256": [
+                "14e09d030c356253db9ce2e6d32771a71435f3cb6ce4b7255ddac130477aab00",
                 "8db6c9cd00c2ffe7229c7760449e2ddaccaea6e6d46d8d8354ef206ba1207765",
                 "9e3b8bcb6de03a41f4cead1342fa68a6c8cf8a391fc237ffadc45dcd8fa2a1cc",
                 "2e0e41ee545777b3f93a9527748ce49ccf3e546e6326bdeba1fd1a9d53a69ef3",
@@ -289,8 +290,9 @@
         },
         {
             "path": "Dockerfile",
-            "current_sha256": "f4615316cfaf7dc32c781f478795152392385e85674d4d0ae39ee03bc2471988",
+            "current_sha256": "7419d3f99e68992a15fb8cd3db9b8d92e920f0abe1f07a9aa4e014eb14cd6c84",
             "previous_sha256": [
+                "f4615316cfaf7dc32c781f478795152392385e85674d4d0ae39ee03bc2471988",
                 "5154535148549d4ad4e257ec0b576b27c6306c14ea667553f0442ea734510e7e",
                 "2ee5379db44835c02cebf2c2f1929dd253fa243837e45d2795af457e7d9de1c1",
                 "0dc4393dac9b4b990193454f1dfb8008a8c1b8fccfdaacb9f1ef3f05c9effbe2",
@@ -317,8 +319,9 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "8b4a7b5dc1177e25f32356924e3f6c9ef7cba7b1f02fa3705a35eb7853262bac",
+            "current_sha256": "43b4f64efcc53cfa89e6aa0181fbf302b8a43260a9022764c2fc6a28ee24c105",
             "previous_sha256": [
+                "8b4a7b5dc1177e25f32356924e3f6c9ef7cba7b1f02fa3705a35eb7853262bac",
                 "cf89f3276682eef0f5d14cd7b30592a08380cc90e8da75c80ef33608c31555fd",
                 "ef4d80138a9e28cac882367dfbe85aad504a7cf7450229d939d02894b02d5dd1",
                 "4aa0386abeac8ce1af06b51406a662bf3e9d5a3050384e1a1c654e8da6c65de8",
@@ -685,8 +688,9 @@
         },
         {
             "path": "docker-compose.worker.yml",
-            "current_sha256": "0b8fd76f0f13149e25842c6f0b8cf036d2b69c9bb39340999fc9d07107215be3",
+            "current_sha256": "1ac378d539674de39588d8efc2ddb3f18956750b614839157e3f0f865e969446",
             "previous_sha256": [
+                "0b8fd76f0f13149e25842c6f0b8cf036d2b69c9bb39340999fc9d07107215be3",
                 "e81bc65575f6cb9f5cbfafe9aa3a2ebde68ab6d7dada4d9862ac7366ccd4562c",
                 "c6b0ef32d8b3e78b4cae6cb90af44f80d2e56a1eaefc1e8fe9a7867e18de3bf1",
                 "18e8772c09639ef501ed20004840926019b3fad9532406e0abb541e17c948a9b",
