@@ -24,7 +24,8 @@ use PHPUnit\Framework\TestCase;
 final class BuildOutputGoesToALogOffATerminalTest extends TestCase
 {
     private const QUIET = ['stdout_is_quiet', 'composer_quiet_flag', 'quiet_step_log', 'run_quiet_step'];
-    private const SAY = 'info() { printf "INFO %s\n" "$*"; }; success() { printf "OK %s\n" "$*"; }; warn() { printf "WARN %s\n" "$*"; }; error() { printf "ERROR %s\n" "$*"; }' . "\n";
+    // limits_unread warns of the limits in .env, ACommandHasAContainerOfItsOwnTest's subject.
+    private const SAY = 'limits_unread() { :; }; info() { printf "INFO %s\n" "$*"; }; success() { printf "OK %s\n" "$*"; }; warn() { printf "WARN %s\n" "$*"; }; error() { printf "ERROR %s\n" "$*"; }' . "\n";
     /** A build's noise on both streams, then the exit code in $RC. */
     private const COMPOSE = 'run_compose() { echo "#1 [internal] load build definition"; echo "#2 extracting sha256:abc" >&2; echo "ran: $*"; return "${RC:-0}"; }' . "\n";
     private const NOISE = "#1 [internal] load build definition\n#2 extracting sha256:abc\nran: build app\n";

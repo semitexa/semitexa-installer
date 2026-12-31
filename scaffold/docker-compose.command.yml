@@ -7,7 +7,8 @@
 # bin/semitexa adds this file to its `compose run`; nothing else loads it.
 #
 # What a container cannot have beside another's network is taken off here: the
-# site's container has it already.
+# site's container has it already. So are the labels: a proxy that reads them
+# would take the command for the site.
 services:
   app:
     network_mode: "container:${SEMITEXA_APP_CONTAINER:?bin/semitexa names the container}"
@@ -17,6 +18,8 @@ services:
     ports: !reset []
     expose: !reset []
     links: !reset []
+    external_links: !reset []
+    labels: !reset {}
     hostname: !reset null
     domainname: !reset null
     mac_address: !reset null

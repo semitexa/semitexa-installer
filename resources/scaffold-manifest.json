@@ -1,6 +1,6 @@
 {
     "schema_version": "semitexa.scaffold-manifest/v1",
-    "generated_at": "2026-12-31T10:31:17+00:00",
+    "generated_at": "2026-12-31T12:20:00+00:00",
     "files": [
         {
             "path": ".claude/skills/make-it/SKILL.md",
@@ -19,8 +19,9 @@
         },
         {
             "path": ".env.default",
-            "current_sha256": "d42c2208278e7831ec007a588196233fda9e7c9cc346cae1dd3779ae97935e24",
+            "current_sha256": "183d1d141f7ea8a1d2619c2a4ebd9eb78a0a6d37e7dc3da5feb14363fdd4b46a",
             "previous_sha256": [
+                "d42c2208278e7831ec007a588196233fda9e7c9cc346cae1dd3779ae97935e24",
                 "952e9346c391f76ee70a0c34c3f4a4231ab638c92aa7651aa2c7be5df69276c4",
                 "5009967a2a0e797c5a25b2152f0b358c34c6f06cfd11c1b5f298cdf334ad050a",
                 "14e09d030c356253db9ce2e6d32771a71435f3cb6ce4b7255ddac130477aab00",
@@ -120,8 +121,11 @@
         },
         {
             "path": "AGENTS.md",
-            "current_sha256": "aaf0a590e09a05c858eae0f16ca36aa04e6abf27545e2cb17d164e14d6c0b1ed",
+            "current_sha256": "4c06f5a670fe9156101a8c222215b517c39cf8bd27e4ac078220a1bd018d7a05",
             "previous_sha256": [
+                "a8519b7ff2b632518671abc0876e6674217801aa6c1efb0de8099c2176a40cfa",
+                "f7ec13d6ad9ed79527dd2233168058478d744823a0197217f95c9910aa93acce",
+                "aaf0a590e09a05c858eae0f16ca36aa04e6abf27545e2cb17d164e14d6c0b1ed",
                 "bb1bacc993329d969025f5493c0211f50fb854387d83dc7f1e9b20e62e4efb40",
                 "a1ef784432b59a448fd7cd36f0a68b76af9563d1218e9bc5657b6d68a06212d1",
                 "8be5dd40022fe289bd79860d08d33bf4bd251c8c6bb1477c825d0ea6a740bb74",
@@ -186,8 +190,10 @@
         },
         {
             "path": "AGENTS_DOCTRINE.md",
-            "current_sha256": "2e78272c4d0940fa51c84cf07df93431d9bf4d002158314a462ccfbf219211cf",
+            "current_sha256": "ecadd965cb02d376c59bc2f0ecdfaa6df8e360e26887c28ee0c01961ef73d7a8",
             "previous_sha256": [
+                "da075a618229e73a579b74cac528dc899700841478bc9f27280cba271efb7318",
+                "2e78272c4d0940fa51c84cf07df93431d9bf4d002158314a462ccfbf219211cf",
                 "bbce45263c2e8b15f704adbb72dca7276fa74a4e447fa7f795a80a2aa01a55d6",
                 "a3936aba0bf2c0acfc26944b435e22cc79534576fb9c6292c69c7a85141e0b26",
                 "c37282376d36f2aa30ce937c73911ab51b89f0b717cd7d03b865b4cccc036ae1",
@@ -322,8 +328,10 @@
         },
         {
             "path": "bin/semitexa",
-            "current_sha256": "b17dd5b8f9e3581af756ac63d1f71a888ccb4828d9422b91517521cd97ca6fa2",
+            "current_sha256": "cdc54315035dab7765cb5b3037b9b8345d8a3edcace3a381f4d3fca6922993ba",
             "previous_sha256": [
+                "f350dbbfe514abe2c5332c825c9af7dc13191f59a55ac5e9c088eebca62cf615",
+                "b17dd5b8f9e3581af756ac63d1f71a888ccb4828d9422b91517521cd97ca6fa2",
                 "bae79e0edcab3ba3ad3209330de1df0b7287d3aad4fd9d19d5bf7899054a76ea",
                 "a7244c9beb8f90d2f8126e24edc3105d219a8c94b19f948ce73bf32980aecf0b",
                 "a7ee4004976c39cbade8e3ff9b8104d569ed857defbbd5612af4a4f805af6e53",
@@ -579,8 +587,10 @@
         },
         {
             "path": "docker-compose.command.yml",
-            "current_sha256": "7a9960e4e2c48fa0e13f030b27d4596075bbe330681f42132c1d4e3f97805bf5",
-            "previous_sha256": [],
+            "current_sha256": "e06d972972418d7c1793f5d45f1a2306cfc14f8ba5c9c73e822cb16e3673d24c",
+            "previous_sha256": [
+                "7a9960e4e2c48fa0e13f030b27d4596075bbe330681f42132c1d4e3f97805bf5"
+            ],
             "category": "infrastructure",
             "critical": false,
             "auto_update": true,
@@ -722,8 +732,10 @@
         },
         {
             "path": "docker-compose.worker.yml",
-            "current_sha256": "72d29f954e3c2db93f2cb32d5ef29648a8740df73504dfee980c20384bfcda12",
+            "current_sha256": "55b43c200d66999b1fe65f2decd45a4eb2c1580b95e180a77431ca42287e0112",
             "previous_sha256": [
+                "b48d1d430ad9cbbf8cfb8e228f13737c9e18cb911a759ebcf3dfd77f9fbdb9e9",
+                "72d29f954e3c2db93f2cb32d5ef29648a8740df73504dfee980c20384bfcda12",
                 "462cb0af4ae719fc44faa14ea7796fbcf52c1afb0f0825dd08b63ab4324dd604",
                 "1dd16909165c6b224d5370aa214b5dac27016d513a5d3f3bb246c088d32deec5",
                 "1ac378d539674de39588d8efc2ddb3f18956750b614839157e3f0f865e969446",

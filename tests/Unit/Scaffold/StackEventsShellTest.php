@@ -208,7 +208,7 @@ final class StackEventsShellTest extends TestCase
         $script = (string) file_get_contents(dirname(__DIR__, 3) . '/scaffold' . '/bin/semitexa');
         self::assertSame(1, preg_match('/^env_export_compose_context\(\) \{\n.*?^\}$/ms', $script, $m));
         $store = function (string $env) use ($m): string {
-            $sh = "docker_is_rootless(){ return 1; }\nenv_merged_lines(){ :; }\n" . $m[0] . "\ncd " . escapeshellarg($this->root) . " && env_export_compose_context; printf '%s' \"\$SEMITEXA_AGENTS_HOST_DIR\"";
+            $sh = "docker_is_rootless(){ return 1; }\nenv_merged_lines(){ :; }\ncommand_limits_export(){ :; }\n" . $m[0] . "\ncd " . escapeshellarg($this->root) . " && env_export_compose_context; printf '%s' \"\$SEMITEXA_AGENTS_HOST_DIR\"";
 
             return (string) shell_exec(sprintf('env -i PATH=/usr/bin:/bin HOME=%s PROJECT_ROOT=%s %s sh -c %s', escapeshellarg($this->root), escapeshellarg($this->root), $env, escapeshellarg($sh)));
         };

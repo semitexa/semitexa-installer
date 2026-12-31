@@ -153,12 +153,15 @@ env_val() {
 
 # Rootless Docker (or Podman) maps the container's root to the host user, so
 # there the right service user is 0:0: any other uid lands on a subordinate id
-# the developer cannot read. Asked once per process.
+# the developer cannot read. Asked once per process, and with it how much
+# memory the engine has: it may be in a virtual machine or on another host.
 docker_is_rootless() {
     if [ -z "${_SEMITEXA_ROOTLESS:-}" ]; then
+        _dir_info="$(docker info --format '{{.MemTotal}} {{json .SecurityOptions}}' 2>/dev/null)" || _dir_info=''
+        _SEMITEXA_DOCKER_MEMORY="${_dir_info%% *}"
         # The connected engine's own mode: a rootless Podman service reports
         # it here too, and a rootful one (the client name says nothing) does not.
-        case "$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null)" in
+        case "$_dir_info" in
             *rootless*) _SEMITEXA_ROOTLESS=1 ;;
             *) _SEMITEXA_ROOTLESS=0 ;;
         esac
@@ -174,6 +177,13 @@ command_limits_export() {
     unset SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
     SEMITEXA_CLI_MEMORY="${CLI_MEMORY_LIMIT:-0}"
     SEMITEXA_CLI_CPUS="${CLI_CPUS:-0}"
+    # What Compose cannot read would stop it at every call, and a site that runs
+    # would look stopped. limits_unread says which line it is.
+    is_a_limit "${HTTP_MEMORY_LIMIT:-0}" memory || export HTTP_MEMORY_LIMIT=0
+    is_a_limit "${WORKER_MEMORY_LIMIT:-0}" memory || export WORKER_MEMORY_LIMIT=0
+    is_a_limit "${HTTP_CPUS:-0}" || export HTTP_CPUS=0
+    is_a_limit "${WORKER_CPUS:-0}" || export WORKER_CPUS=0
+    is_a_limit "$SEMITEXA_CLI_CPUS" || SEMITEXA_CLI_CPUS=0
     # A share of this machine's memory, in bytes: Compose takes no percent. So
     # the files name what is set here and never CLI_MEMORY_LIMIT: `docker compose`
     # by hand would stop at the percent.
@@ -181,27 +191,123 @@ command_limits_export() {
         *%)
             _cle_share="${SEMITEXA_CLI_MEMORY%\%}"
             case "$_cle_share" in ''|*[!0-9]*|0*|????*) _cle_share='' ;; esac
-            _cle_total="$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo 2>/dev/null)" || _cle_total=''
-            [ -n "$_cle_total" ] || _cle_total="$(docker info --format '{{.MemTotal}}' 2>/dev/null)" || _cle_total=''
-            case "$_cle_total" in ''|*[!0-9]*) _cle_total='' ;; esac
-            if [ -z "$_cle_share" ]; then
-                printf 'CLI_MEMORY_LIMIT=%s is no share of the memory (1%% to 100%%): commands run without a limit.\n' "$CLI_MEMORY_LIMIT" >&2
-                SEMITEXA_CLI_MEMORY=0
-            elif [ -z "$_cle_total" ]; then
+            docker_is_rootless || true
+            _cle_total="${_SEMITEXA_DOCKER_MEMORY:-}"
+            case "$_cle_total" in ''|0|*[!0-9]*) _cle_total='' ;; esac
+            if [ -z "$_cle_total" ]; then
+                # Multiplied here: some awks print so large a number as 8.58993e+09.
+                _cle_total="$(sed -n 's/^MemTotal:[[:space:]]*\([0-9][0-9]*\) kB$/\1/p' /proc/meminfo 2>/dev/null)" || _cle_total=''
+                [ -z "$_cle_total" ] || _cle_total=$((_cle_total * 1024))
+            fi
+            if [ -z "$_cle_share" ] || [ -z "$_cle_total" ]; then
                 SEMITEXA_CLI_MEMORY=0
             else
                 [ "$_cle_share" -le 100 ] || _cle_share=100
                 SEMITEXA_CLI_MEMORY=$((_cle_total / 100 * _cle_share))
             fi
             ;;
+        *) is_a_limit "$SEMITEXA_CLI_MEMORY" memory || SEMITEXA_CLI_MEMORY=0 ;;
     esac
     export SEMITEXA_CLI_MEMORY SEMITEXA_CLI_CPUS
-    [ -n "${FOR_A_COMMAND:-}" ] || return 0
-    SEMITEXA_APP_MEMORY="$SEMITEXA_CLI_MEMORY"
-    SEMITEXA_APP_CPUS="$SEMITEXA_CLI_CPUS"
-    SEMITEXA_APP_CPU_SHARES=256
-    SEMITEXA_APP_OOM_SCORE=500
-    export SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
+    if [ -n "${FOR_A_COMMAND:-}" ]; then
+        SEMITEXA_APP_MEMORY="$SEMITEXA_CLI_MEMORY"
+        SEMITEXA_APP_CPUS="$SEMITEXA_CLI_CPUS"
+        SEMITEXA_APP_CPU_SHARES=256
+        SEMITEXA_APP_OOM_SCORE=500
+        export SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS SEMITEXA_APP_CPU_SHARES SEMITEXA_APP_OOM_SCORE
+    fi
+    # A limit the project's override gives app or the worker itself is the one
+    # that holds, for commands too: Compose stops at two that differ.
+    case "${SEMITEXA_APP_MEMORY:-${HTTP_MEMORY_LIMIT:-0}} ${SEMITEXA_APP_CPUS:-${HTTP_CPUS:-0}}" in
+        '0 0') ;;
+        *)
+            _cle_own="$(override_says_of app)"
+            case "$_cle_own" in *'limit memory'*) SEMITEXA_APP_MEMORY=0; export SEMITEXA_APP_MEMORY ;; esac
+            case "$_cle_own" in *'limit cpus'*) SEMITEXA_APP_CPUS=0; export SEMITEXA_APP_CPUS ;; esac
+            ;;
+    esac
+    case "${WORKER_MEMORY_LIMIT:-0} ${WORKER_CPUS:-0}" in
+        '0 0') ;;
+        *)
+            _cle_own="$(override_says_of worker)"
+            case "$_cle_own" in *'limit memory'*) export WORKER_MEMORY_LIMIT=0 ;; esac
+            case "$_cle_own" in *'limit cpus'*) export WORKER_CPUS=0 ;; esac
+            ;;
+    esac
+}
+
+# Does Compose read $1 as a number of processors, or with "memory" as $2 as an
+# amount of memory?
+is_a_limit() {
+    _ial_value="$1"
+    if [ "${2:-}" = memory ]; then
+        _ial_value="${_ial_value%[bB]}"
+        _ial_value="${_ial_value%[kmgtKMGT]}"
+    fi
+    case "$_ial_value" in ''|.|*[!0-9.]*|*.*.*) return 1 ;; esac
+}
+
+# The limits of .env that hold nothing: a value that cannot be read, or a compose
+# file of the project's own from before them. Said where the containers are made,
+# not at each call of Compose; of commands also where one is run ($1 = CLI).
+limits_unread() {
+    for _lu_name in ${1:-HTTP CLI WORKER}; do
+        for _lu_what in MEMORY_LIMIT CPUS; do
+            _lu_value="$(env_val "${_lu_name}_$_lu_what" "")"
+            case "$_lu_value" in ''|0) continue ;; esac
+            _lu_kind=''; _lu_like='0.5, 2'
+            [ "$_lu_what" = CPUS ] || { _lu_kind=memory; _lu_like='512m, 2g'; }
+            _lu_read="$_lu_value"
+            case "$_lu_name$_lu_what:$_lu_value" in
+                CLIMEMORY_LIMIT:[1-9]%|CLIMEMORY_LIMIT:[1-9][0-9]%|CLIMEMORY_LIMIT:[1-9][0-9][0-9]%) _lu_read=1 ;;
+            esac
+            [ "$_lu_name$_lu_what" != CLIMEMORY_LIMIT ] || _lu_like="$_lu_like, 75%"
+            if ! is_a_limit "$_lu_read" "$_lu_kind"; then
+                warn "${_lu_name}_$_lu_what=$_lu_value in .env is not read ($_lu_like): there is no such limit."
+                continue
+            fi
+            _lu_file=docker-compose.yml _lu_reads=SEMITEXA_APP_MEMORY
+            [ "$_lu_name" != WORKER ] || { _lu_file=docker-compose.worker.yml; _lu_reads=WORKER_MEMORY_LIMIT; }
+            [ ! -f "$PROJECT_ROOT/$_lu_file" ] || grep -q "$_lu_reads" "$PROJECT_ROOT/$_lu_file" \
+                || warn "${_lu_name}_$_lu_what=$_lu_value in .env holds nothing: this project's $_lu_file is its own, from before the limits. bin/semitexa update leaves the new one beside it, as $_lu_file.new."
+        done
+    done
+}
+
+# What docker-compose.override.yml says of how service $1 is built and of its
+# limits, one per line: "dockerfile <path>", "target <stage>", "inline", "limit
+# memory", "limit cpus". In Compose's own reading, and asked for only where the
+# file names such a thing.
+override_says_of() {
+    grep -qE '^[^#]*(limits|mem_limit|build|extends)[[:space:]]*:' "$PROJECT_ROOT/docker-compose.override.yml" 2>/dev/null || return 0
+    _oso_compose="$(compose_bin)" || return 0
+    # The list a command has while the site is down: no file of it is chosen by
+    # the answer given here.
+    _oso_files="$(FOR_A_COMMAND=1; SEMITEXA_APP_CONTAINER=''; compose_args)"
+    (
+        cd "$PROJECT_ROOT" || exit 0
+        SEMITEXA_APP_MEMORY=0 SEMITEXA_APP_CPUS=0 WORKER_MEMORY_LIMIT=0 WORKER_CPUS=0
+        export SEMITEXA_APP_MEMORY SEMITEXA_APP_CPUS WORKER_MEMORY_LIMIT WORKER_CPUS
+        # shellcheck disable=SC2086 # both are lists of words
+        $_oso_compose $_oso_files config "$1" 2>/dev/null
+    ) | awk -v service="$1:" '
+        function value(v) { v = $0; sub(/^ *[a-z_]+: */, "", v); gsub(/^"|"$/, "", v); return v }
+        /^[^ ]/ { services = ($1 == "services:") }
+        /^  [^ ]/ { mine = (services && $1 == service) }
+        !mine { next }
+        { read = 1 }
+        /^    [^ ]/ { part = $1 }
+        /^    mem_limit: / { print "limit memory" }
+        part == "build:" && /^      context: / { context = value() }
+        part == "build:" && /^      dockerfile: / { file = value() }
+        part == "build:" && /^      dockerfile_inline:/ { print "inline" }
+        part == "build:" && /^      target: / { print "target " value() }
+        part == "deploy:" && /^      [^ ]/ { resources = ($1 == "resources:") }
+        part == "deploy:" && /^        [^ ]/ { limits = (resources && $1 == "limits:") }
+        part == "deploy:" && limits && /^          memory: / { print "limit memory" }
+        part == "deploy:" && limits && /^          cpus: / { print "limit cpus" }
+        END { if (file == "") file = "Dockerfile"; if (read) print "dockerfile " (file ~ /^\// ? file : context "/" file) }
+    '
 }
 
 env_export_compose_context() {
@@ -420,12 +526,20 @@ compose_args() {
 }
 
 # HTTP_IMAGE=http: the site runs in the image without the tools. Not where the
-# Dockerfile is the project's own and has no such stage, and not without the
-# file that gives commands a container of their own: they need the tools.
+# Dockerfile is the project's own and has no such stage, not where its override
+# chose another stage, and not without the file that gives commands a container
+# of their own: they need the tools.
 site_has_its_own_image() {
     [ -f "$PROJECT_ROOT/docker-compose.http.yml" ] && [ -f "$PROJECT_ROOT/docker-compose.command.yml" ] || return 1
     [ "$(env_val HTTP_IMAGE "")" = http ] || return 1
-    grep -qiE '^FROM[[:space:]].*[[:space:]]AS[[:space:]]+http[[:space:]]*$' "$PROJECT_ROOT/Dockerfile" 2>/dev/null
+    _sio_file="$PROJECT_ROOT/Dockerfile"
+    _sio_says="$(override_says_of app)"
+    if [ -n "$_sio_says" ]; then
+        ! printf '%s\n' "$_sio_says" | grep -qx inline || return 1
+        case "$(printf '%s\n' "$_sio_says" | sed -n 's/^target //p')" in ''|http) ;; *) return 1 ;; esac
+        _sio_file="$(printf '%s\n' "$_sio_says" | sed -n 's/^dockerfile //p')"
+    fi
+    grep -qiE '^FROM[[:space:]].*[[:space:]]AS[[:space:]]+http[[:space:]]*$' "$_sio_file" 2>/dev/null
 }
 
 # The file list $1 of the site's containers as a command's: without the image
@@ -531,7 +645,10 @@ run_beside_app() {
     fi
     [ -n "${APP_CONTAINER:-}" ] || APP_CONTAINER="$(run_compose ps -q app 2>/dev/null | head -n 1)"
     _rba_no_pull=''
-    images_built_here || _rba_no_pull='--pull never'
+    if ! images_built_here; then
+        _rba_no_pull='--pull never'
+        command_image_is_here || command_image_or_refuse || return 1
+    fi
     _rba_label="semitexa.command=$(date +%s)-$$"
     _rba_since="$(date +%s)"
     _rba_rc=0
@@ -541,6 +658,7 @@ run_beside_app() {
         command_image_is_here || printf 'The image of commands is not on this machine: building it first.\n' >&2
         # Compose says of each run that it makes a container and has made it.
         ! command_image_is_here || export COMPOSE_PROGRESS=quiet
+        limits_unread CLI
         # shellcheck disable=SC2086 # "--pull never" is two words, or none
         run_compose_for_a_command run --rm --no-deps $_rba_no_pull --label "$_rba_label" "$@"
     ) || _rba_rc=$?
@@ -554,6 +672,15 @@ run_beside_app() {
 command_image_is_here() {
     site_has_its_own_image || return 0
     docker image inspect "$(proxy_compose_project_name)-app" >/dev/null 2>&1
+}
+
+# SEMITEXA_IMAGE_BUILD=off, and the image is not here: `compose run` would build
+# it, on a host set up never to.
+command_image_or_refuse() {
+    _cir_missing="$(FOR_A_COMMAND=1; service_own_image_not_loaded app)" || _cir_missing='compose could not name it'
+    [ -n "$_cir_missing" ] || return 0
+    error "SEMITEXA_IMAGE_BUILD=off and the image of commands is not on this host: $_cir_missing. Load it here first: docker save <image> | ssh <host> docker load"
+    return 1
 }
 
 # A command that failed: was it the limit of its memory? Docker keeps the event
@@ -4383,6 +4510,7 @@ compose_up_loaded() {
 # `build` make only what they start. Nothing to do elsewhere, or where images
 # come from another machine.
 command_image_build() {
+    limits_unread
     if ! site_has_its_own_image; then
         [ "$(env_val HTTP_IMAGE "")" != http ] || warn "HTTP_IMAGE=http, but the Dockerfile has no stage \`http\` (or docker-compose.http.yml is missing): the site runs in the full image."
         return 0
@@ -4762,11 +4890,7 @@ cmd_shell() {
         _no_pull=''
         if ! images_built_here; then
             _no_pull='--pull never'
-            _sh_missing="$(FOR_A_COMMAND=1; service_own_image_not_loaded app)" || _sh_missing='compose could not name it'
-            if [ -n "$_sh_missing" ]; then
-                error "SEMITEXA_IMAGE_BUILD=off and the app's image is not on this host: $_sh_missing. Load it here first: docker save <image> | ssh <host> docker load"
-                exit 1
-            fi
+            command_image_or_refuse || exit 1
         fi
         info "The app is not running: a shell in a container of its own." >&2
         # shellcheck disable=SC2086

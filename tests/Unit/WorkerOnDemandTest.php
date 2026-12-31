@@ -96,6 +96,20 @@ final class WorkerOnDemandTest extends TestCase
         self::assertCount(2, array_keys($this->calls(5), self::PHP . 'media:work --until-idle', true));
     }
 
+    /** Left by a command run as root, say: the pause would end at once, and php start again without a break. */
+    #[Test]
+    public function a_mark_that_cannot_be_taken_away_does_not_end_the_pause(): void
+    {
+        $this->mediaKnows("name: 'until-idle'");
+        // A directory is refused by rm -f whoever runs the test, root too.
+        mkdir($this->tmp . '/var/run/work/media-work', 0o777, true);
+        $this->start(self::WITH_PICTURES, '60');
+        $this->calls(4);
+        usleep(2_500_000);
+
+        self::assertCount(1, array_keys($this->read(), self::PHP . 'media:work --until-idle', true));
+    }
+
     /** It would refuse the option, or never end. */
     #[Test]
     public function a_media_that_does_not_know_until_idle_gets_the_resident_worker(): void
@@ -116,7 +130,7 @@ final class WorkerOnDemandTest extends TestCase
         $this->start(self::SCHEDULE_ONLY, '1', "case \"\$*\" in *'work default'*) exit 23 ;; esac");
         $this->calls(7);
 
-        $said = (string) file_get_contents($this->tmp . '/said');
+        $said = $this->said('again in 1s');
         self::assertStringContainsString('worker: scheduler:work default --until-idle exited (23); again in 1s', $said);
         self::assertStringNotContainsString('scheduler:plan', $said);
     }
@@ -125,12 +139,13 @@ final class WorkerOnDemandTest extends TestCase
     #[Test]
     public function a_run_that_took_too_much_memory_names_the_line_to_raise(): void
     {
-        foreach (['oom_kill 0' => false, 'oom_kill 2' => true] as $count => $named) {
-            file_put_contents($this->tmp . '/memory.events', "low 0\noom 2\n{$count}\noom_group_kill 0\n");
-            $this->start(self::SCHEDULE_ONLY, '60', "case \"\$*\" in *'work default'*) kill -KILL \$\$ ;; esac");
+        $events = $this->tmp . '/memory.events';
+        // The count is the container's for its whole life: an earlier kill says nothing of this one.
+        foreach (['' => false, "sed -i 's/^oom_kill 2/oom_kill 3/' {$events}; " => true] as $first => $named) {
+            file_put_contents($events, "low 0\noom 2\noom_kill 2\noom_group_kill 0\n");
+            $this->start(self::SCHEDULE_ONLY, '60', "case \"\$*\" in *'work default'*) {$first}kill -KILL \$\$ ;; esac");
             $this->calls(4);
-            usleep(300_000);
-            $said = (string) file_get_contents($this->tmp . '/said');
+            $said = $this->said($named ? 'then server:restart' : 'again in 60s');
 
             self::assertStringContainsString('worker: scheduler:work default --until-idle exited (137); again in 60s', $said);
             self::assertSame($named, str_contains($said, 'raise WORKER_MEMORY_LIMIT in .env, then server:restart'), $said);
@@ -266,6 +281,16 @@ final class WorkerOnDemandTest extends TestCase
         }
 
         return array_slice($this->read(), 0, $count);
+    }
+
+    /** What the worker wrote, once $until is in it: the lines come after the php they are about. */
+    private function said(string $until): string
+    {
+        for ($i = 0; $i < 80 && !str_contains((string) @file_get_contents($this->tmp . '/said'), $until); $i++) {
+            usleep(100_000);
+        }
+
+        return (string) @file_get_contents($this->tmp . '/said');
     }
 
     /** @return list<string> */
