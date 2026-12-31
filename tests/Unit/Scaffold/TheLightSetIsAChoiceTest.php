@@ -250,7 +250,7 @@ final class TheLightSetIsAChoiceTest extends TestCase
     public function the_containers_path_is_read_before_this_machines(): void
     {
         self::assertSame(1, preg_match('/^project_file_name\(\) \{\n.*?^\}/ms', (string) file_get_contents(self::package() . '/scaffold/bin/semitexa'), $function));
-        foreach (['/var/www/html/var/shop.sqlite', '/var/www/var/shop.sqlite', 'var/shop.sqlite'] as $file) {
+        foreach (['/var/www/html/var/shop.sqlite', '/var/www/./html/var/shop.sqlite', '/var/www//html/var/shop.sqlite', '/var/www/var/shop.sqlite', 'var/shop.sqlite'] as $file) {
             self::assertSame('/var/www/html/var/shop.sqlite', shell_exec('sh -c ' . escapeshellarg('PROJECT_ROOT=/var/www; ' . $function[0] . '; project_file_name ' . $file)), $file);
         }
     }

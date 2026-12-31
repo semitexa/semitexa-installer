@@ -4860,12 +4860,16 @@ phpunit_option_takes_value() {
 # written: relative, from this machine's root, with //, ./ or ../ in it.
 project_file_name() {
     case "$1" in
-        /var/www/html/*) _pfn="$1" ;;
-        "$PROJECT_ROOT"/*) _pfn="/var/www/html/${1#"$PROJECT_ROOT"/}" ;;
         /*) _pfn="$1" ;;
         *) _pfn="/var/www/html/$1" ;;
     esac
-    printf '%s' "$_pfn" | sed -e 's#//*#/#g' -e ':again' -e 's#/\./#/#' -e 's#^/\.\./#/#' -e 's#/[^/][^/]*/\.\./#/#' -e 't again'
+    # Plain first, then compared with the two roots: /var/www/./html is the container's too.
+    _pfn="$(printf '%s' "$_pfn" | sed -e 's#//*#/#g' -e ':again' -e 's#/\./#/#' -e 's#^/\.\./#/#' -e 's#/[^/][^/]*/\.\./#/#' -e 't again')"
+    case "$_pfn" in
+        /var/www/html/*) ;;
+        "$PROJECT_ROOT"/*) _pfn="/var/www/html/${_pfn#"$PROJECT_ROOT"/}" ;;
+    esac
+    printf '%s' "$_pfn"
 }
 
 cmd_test_run() {
